@@ -3,7 +3,7 @@
  * Migrazione dei dati da Firestore (vecchia app) a MySQL (nuova app).
  *
  * Legge tutte le collezioni del progetto Firebase e genera uno o più file .sql da
- * importare con phpMyAdmin nel database Sql837388_4. Non scrive nulla su Firestore.
+ * importare con phpMyAdmin nel database Sql837388_5. Non scrive nulla su Firestore.
  *
  * Uso (serve Node 18 o superiore, nessuna installazione):
  *
@@ -85,7 +85,7 @@ const sqlDate = (iso) => {
 export function buildSql(docs, maxBytes = 1.5 * 1024 * 1024) {
     const header = [
         '-- Importazione dati GESDI (generata da tools/migrate-firestore.mjs)',
-        '-- Importa questo file con phpMyAdmin nel database Sql837388_4.',
+        '-- Importa questo file con phpMyAdmin nel database Sql837388_5.',
         '-- Se i file sono più di uno, importali in ordine numerico.',
         'SET NAMES utf8mb4;',
         'SET FOREIGN_KEY_CHECKS = 0;',
@@ -244,7 +244,7 @@ async function main() {
     console.log(`\nTotale: ${all.length - skipped.length} documenti in ${names.length} file, cartella: ${outDir}`);
     names.forEach((n) => console.log(`  ${n}`));
     if (skipped.length) console.warn(`\nATTENZIONE: ${skipped.length} documenti saltati (id non valido): ${skipped.slice(0, 5).join(', ')}…`);
-    console.log('\nPassi successivi: importa i file in ordine con phpMyAdmin (database Sql837388_4, scheda "Importa").');
+    console.log('\nPassi successivi: importa i file in ordine con phpMyAdmin (database Sql837388_5, scheda "Importa").');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -2,7 +2,7 @@
 
 Tempo stimato: 20–30 minuti. Cosa serve:
 
-- Hosting con **PHP 8.1 o superiore** e il database MySQL **`Sql837388_4`** (già creato).
+- Hosting con **PHP 8.1 o superiore** e il database MySQL **`Sql837388_5`** (già creato).
 - Accesso FTP (o File Manager) allo spazio web e a **phpMyAdmin**.
 - Sul tuo PC: **Node 18+** (serve solo per preparare il pacchetto e per la migrazione dei dati).
 
@@ -42,7 +42,7 @@ vvf/gestionali/api/config.sample.php
 1. Sul server, in `vvf/gestionali/api/`, **copia** `config.sample.php` in `config.php`.
 2. Modifica `config.php` e inserisci i dati del database dal pannello dell'hosting (sezione *Database MySQL*):
    - `host`: l'indirizzo del server MySQL (spesso **non** è `localhost`, controlla nel pannello)
-   - `name`: `Sql837388_4` (già impostato)
+   - `name`: `Sql837388_5` (già impostato)
    - `user` e `pass`: utente e password del database
 3. Verifica: apri `https://marcofabbrini.com/vvf/gestionali/` — deve comparire la schermata di accesso.
    Se vedi "Database non raggiungibile", i dati in `config.php` non sono corretti
@@ -64,7 +64,7 @@ node tools/migrate-firestore.mjs
 Legge tutte le collezioni di Firestore (senza modificarle) e crea la cartella `migrazione/` con uno o più
 file `gestionali-import-01.sql`, …
 
-Poi: **phpMyAdmin → database `Sql837388_4` → scheda "Importa"** → carica i file **in ordine**.
+Poi: **phpMyAdmin → database `Sql837388_5` → scheda "Importa"** → carica i file **in ordine**.
 
 - Se lo script risponde *"Accesso negato"*, le regole di Firestore non permettono la lettura pubblica:
   rilancia con `node tools/migrate-firestore.mjs --token "$(gcloud auth print-access-token)"`
@@ -144,7 +144,7 @@ Ripeti i punti 1 e 2: ricarica il contenuto di `deploy/gestionali/` **senza** so
 
 Il workflow `.github/workflows/deploy.yml` compila l'app, genera `api/config.php` dai secret e
 carica tutto via FTP in `/vvf/gestionali/`. Parte a ogni push su `main` oppure a mano da
-**Actions → Pubblica GESDI → Run workflow**. Prima di caricare esegue `tsc` e il test della migrazione.
+**Actions → Pubblica GESDI → Run workflow**. Prima di caricare esegue i controlli di `.github/workflows/check.yml` (tipi, build, test e test dell'API su un MySQL di prova): se uno fallisce non pubblica nulla. Gli stessi controlli girano su ogni pull request.
 
 Secret da inserire in **Settings → Secrets and variables → Actions → New repository secret**:
 
@@ -152,7 +152,7 @@ Secret da inserire in **Settings → Secrets and variables → Actions → New r
 |---|---|---|
 | `DB_HOST` | host MySQL (dal pannello hosting; spesso non è `localhost`) | sì |
 | `DB_PORT` | porta (default 3306) | no |
-| `DB_NAME` | `Sql837388_4` | sì |
+| `DB_NAME` | `Sql837388_5` | sì |
 | `DB_USER` | utente MySQL (`Sql837388`) | sì |
 | `DB_PASS` | password MySQL | sì |
 | `FTP_SERVER` | host FTP | sì |

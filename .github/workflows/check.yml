@@ -1,0 +1,77 @@
+name: Controlli
+
+# Gira su ogni pull request (così gli errori si vedono PRIMA dell'unione) e viene
+# richiamato dal workflow di pubblicazione prima del deploy.
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: TypeScript, build e test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Installa dipendenze
+        run: npm ci
+
+      - name: TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test (migrazione e tombola)
+        run: |
+          node tests/migrate.test.mjs
+          npx tsx tests/tombola-logic.test.ts
+
+      - name: Build
+        run: npx vite build
+
+  api:
+    name: Test API (PHP + MySQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: gesdi_test
+          MYSQL_USER: gesdi
+          MYSQL_PASSWORD: gesdi
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: pdo_mysql, mbstring, json
+          coverage: none
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Test end-to-end dell'API
+        env:
+          GD_DB_HOST: 127.0.0.1
+          GD_DB_PORT: 3306
+          GD_DB_NAME: gesdi_test
+          GD_DB_USER: gesdi
+          GD_DB_PASS: gesdi
+        run: bash server/tests/run-api-tests.sh
