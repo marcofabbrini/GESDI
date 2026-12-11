@@ -105,15 +105,15 @@ export const BarService = {
     deleteStaff: async (id: string) => db.collection('staff').doc(id).delete(),
 
     // Orders - Updated to handle stock reduction
-    addOrder: async (o: any) => {
+    addOrder: async (o: any, id?: string) => {
         const batch = db.batch();
-        const orderRef = db.collection('orders').doc();
+        const orderRef = id ? db.collection('orders').doc(id) : db.collection('orders').doc();
         batch.set(orderRef, o);
 
         // Update stock for each item
         if (o.items && Array.isArray(o.items)) {
             o.items.forEach((item: any) => {
-                if (item.product && item.product.id && item.product.id !== 'LOTTERY_TICKET_FAKE_ID') {
+                if (item.product && item.product.id && item.product.id !== 'LOTTERY_TICKET_FAKE_ID' && !String(item.product.id).startsWith('TOMBOLA_')) {
                     const productRef = db.collection('products').doc(item.product.id);
                     batch.update(productRef, {
                         stock: FieldValue.increment(-item.quantity)
@@ -123,6 +123,7 @@ export const BarService = {
         }
 
         await batch.commit();
+        return orderRef.id;
     },
     updateOrder: async (o: any) => db.collection('orders').doc(o.id).update(o),
     deleteOrder: async (id: string, user: string) => db.collection('orders').doc(id).update({ isDeleted: true, deletedBy: user, deletedAt: new Date().toISOString() }),

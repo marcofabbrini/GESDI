@@ -1,6 +1,7 @@
 
 import { useScrollTop } from '../utils/useScrollTop';
 import TenantManagement from './TenantManagement';
+import TombolaSettings from './TombolaSettings';
 import React, { useState, useMemo, useEffect } from 'react';
 import { Order, Till, TillColors, Product, StaffMember, CashMovement, AdminUser, Shift, TombolaConfig, SeasonalityConfig, ShiftSettings, AttendanceRecord, GeneralSettings, AttendanceStatus, Vehicle, LaundryItemDef, Reminder, LotteryConfig, AuthUser } from '../types';
 import { BackArrowIcon, TrashIcon, SaveIcon, EditIcon, ListIcon, BoxIcon, StaffIcon, CashIcon, SettingsIcon, StarIcon, GoogleIcon, UserPlusIcon, GamepadIcon, BanknoteIcon, CalendarIcon, SparklesIcon, ClipboardIcon, MegaphoneIcon, LockOpenIcon, CheckIcon, LockIcon, FilterIcon, SortIcon, PaletteIcon, BellIcon, LogoIcon, CarIcon, ShirtIcon, FireIcon, WrenchIcon, TruckIcon, PinIcon, ShieldCheckIcon, InfoIcon, FirstAidIcon } from './Icons';
@@ -1125,6 +1126,23 @@ const AdminView: React.FC<AdminViewProps> = ({
                                 </div>
                             )}
                         </div>
+
+                        {/* TOMBOLA DI NATALE */}
+                        {moduleEnabled('games') && (
+                        <div className="bg-white rounded-xl border border-red-200 overflow-hidden shadow-sm">
+                            <button onClick={() => toggleSection('tombola')} className="w-full p-4 flex justify-between items-center text-left bg-red-50 hover:bg-red-100 transition-colors">
+                                <h2 className="text-sm font-bold text-red-800 uppercase tracking-wide flex items-center gap-2">
+                                    <span className="text-lg">🎄</span> Tombola di Natale
+                                </h2>
+                                <span>{expandedSection === 'tombola' ? '−' : '+'}</span>
+                            </button>
+                            {expandedSection === 'tombola' && (
+                                <div className="p-6 animate-fade-in border-t border-red-100 bg-slate-50">
+                                    <TombolaSettings onOpenGame={onNavigateToTombola} />
+                                </div>
+                            )}
+                        </div>
+                        )}
 
                         {/* 12. LOTTERIA */}
                         {moduleEnabled('games') && (

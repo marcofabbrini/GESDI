@@ -40,6 +40,22 @@ const GamesHub: React.FC<GamesHubProps> = ({ onGoBack, onPlayTombola, onPlayAnal
                 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     
+                    {/* CARD TOMBOLA DI NATALE */}
+                    <div onClick={onPlayTombola} className="relative rounded-3xl shadow-xl overflow-hidden cursor-pointer transform hover:scale-105 transition-all duration-300 group border-2 border-amber-400 h-64 flex flex-col items-center justify-center bg-gradient-to-br from-red-700 via-red-800 to-green-900 text-white">
+                        <div className="absolute top-0 left-0 w-full h-2 bg-amber-400"></div>
+                        <div className="absolute inset-0 opacity-20 text-2xl leading-[2.5rem] tracking-[1.5rem] overflow-hidden select-none pointer-events-none" aria-hidden>{'❄ '.repeat(60)}</div>
+                        <div className="text-[70px] leading-none mb-2 filter drop-shadow-lg group-hover:scale-110 transition-transform">🎄</div>
+                        <h3 className="text-2xl font-black uppercase tracking-wider mb-1 text-amber-300">{tombolaConfig?.title || 'Tombola di Natale'}</h3>
+                        <p className="text-red-100 text-xs font-bold mb-4 uppercase tracking-widest">
+                            {tombolaConfig?.status === 'active' ? `Estrazione in corso · ${tombolaConfig.extractedNumbers?.length || 0}/90`
+                                : tombolaConfig?.status === 'completed' ? 'Partita conclusa'
+                                : tombolaConfig?.salesOpen ? `Montepremi €${(tombolaConfig.jackpot || 0).toFixed(2)}` : 'In preparazione'}
+                        </p>
+                        <div className="bg-amber-400 px-4 py-2 rounded-full text-red-900 font-black text-xs uppercase">
+                            {tombolaConfig?.status === 'pending' && tombolaConfig?.salesOpen ? 'Cartelle al Bar' : 'Apri'}
+                        </div>
+                    </div>
+
                     {/* CARD DADI (CHI PAGA) */}
                     <div onClick={onPlayDice} className="relative bg-white rounded-3xl shadow-xl overflow-hidden cursor-pointer transform hover:scale-105 transition-all duration-300 group border-2 border-blue-100 h-64 flex flex-col items-center justify-center">
                         <div className="absolute top-0 left-0 w-full h-2 bg-blue-500"></div>

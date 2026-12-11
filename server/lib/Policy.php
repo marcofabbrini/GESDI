@@ -151,6 +151,9 @@ final class Policy
         'monthly_closures'        => [3, 3, 3],
         'attendance'              => [1, 1, 3],
         'interventions'           => [1, 1, 3],
+        // Tombola: configurazione ed estrazioni solo a chi la gestisce; le cartelle le crea la cassa bar.
+        'tombola'                 => [3, 3, 3],
+        'tombola_tickets'         => [1, 3, 2],
     ];
 
     private static function authorizeByTable(string $c, int $myLevel, ?stdClass $existing, ?stdClass $new): void

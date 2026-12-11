@@ -104,63 +104,57 @@ await test('impostazioni (settings/doc) : set + listener documento', async () =>
     u();
 });
 
-// --- Tombola: transazioni con letture e scritture multiple -----------------------
+// --- Tombola di Natale -------------------------------------------------------------
 let tConfig: any, tTickets: any[] = [];
 unsubs.push(TombolaService.subscribeToConfig(c => { tConfig = c; }));
 unsubs.push(TombolaService.subscribeToTickets(t => { tTickets = t; }));
 
-await test('tombola: config iniziale creata automaticamente se assente', async () => {
-    await waitFor(() => tConfig && tConfig.maxTickets === 168);
-    assert.equal(tConfig.jackpot, 0);
+await test('tombola: configurazione predefinita se assente', async () => {
+    await waitFor(() => tConfig && tConfig.status === 'pending');
+    assert.equal(tConfig.prizes.length, 6);
+    assert.equal(tConfig.salesOpen, false);
 });
-await test('tombola: acquisto 1 cartella (transazione) -> cartella + jackpot + 2 movimenti cassa', async () => {
-    await TombolaService.buyTicket('u-std', 'Mario', 1);
-    await waitFor(() => tTickets.length === 1 && tConfig.jackpot === 1.6);
-    assert.equal(tTickets[0].numbers.length, 15);
-    const tomb = cash.filter(c => c.category === 'tombola'); const bar = cash.filter(c => c.category === 'bar' && /Utile Tombola/.test(c.reason));
-    assert.equal(tomb.length, 1); assert.equal(tomb[0].amount, 2); assert.equal(bar[0].amount, 0.4);
+await test('tombola: vendite chiuse -> la cassa non genera cartelle', async () => {
+    await assert.rejects(TombolaService.createTicketsForOrder({ orderId: 'o-x', playerId: 'u-std', playerName: 'Mario', singles: 1, series: 0 }), /chiuse/);
 });
-await test('tombola: 6 acquisti simultanei -> nessun aggiornamento perso (retry sui conflitti)', async () => {
-    const before = tConfig.jackpot;
-    await Promise.all(Array.from({ length: 6 }, (_, i) => TombolaService.buyTicket('u-std', 'Mario', 1)));
-    await waitFor(() => tTickets.length === 7);
-    await waitFor(() => Math.abs(tConfig.jackpot - (before + 6 * 1.6)) < 1e-9);
-    assert.equal(cash.filter(c => c.category === 'tombola').length, 7);
+await test('tombola: cartelle comprate in cassa (singole + serie) collegate allo scontrino', async () => {
+    await TombolaService.updateConfig({ salesOpen: true, ticketPriceSingle: 1, ticketPriceBundle: 5 });
+    await waitFor(() => tConfig.salesOpen === true);
+    await TombolaService.createTicketsForOrder({ orderId: 'o-1', playerId: 'u-std', playerName: 'Mario', singles: 2, series: 1 });
+    await waitFor(() => tTickets.length === 8);
+    const serie = tTickets.filter(t => t.serieId);
+    assert.equal(new Set(serie.flatMap(t => t.numbers)).size, 90);
+    for (const t of tTickets) { assert.equal(t.rows.length, 3); t.rows.forEach((r: number[]) => assert.equal(r.length, 5)); assert.equal(t.orderId, 'o-1'); }
 });
-await test('tombola: pacchetto da 6 cartelle usa numeri distinti 1..90', async () => {
-    await TombolaService.buyTicket('u-super', 'Admin', 6);
-    await waitFor(() => tTickets.length === 13);
-    const bundle = tTickets.filter(t => t.playerId === 'u-super');
-    assert.equal(bundle.length, 6);
-    const all = bundle.flatMap(t => t.numbers);
-    assert.equal(new Set(all).size, 90);
+await test('tombola: scontrino annullato -> cartelle rimosse', async () => {
+    await TombolaService.createTicketsForOrder({ orderId: 'o-2', playerId: 'u-free', playerName: 'Libero', singles: 1, series: 0 });
+    await waitFor(() => tTickets.length === 9);
+    await TombolaService.removeTicketsForOrders(['o-2']);
+    await waitFor(() => tTickets.length === 8);
 });
-await test('tombola: rimborso cartella (transazione con delete)', async () => {
-    const t = tTickets.find(x => x.playerId === 'u-std');
-    const before = tConfig.jackpot;
-    await TombolaService.refundTicket(t.id);
-    await waitFor(() => tTickets.length === 12);
-    await waitFor(() => Math.abs(tConfig.jackpot - (before - 1.6)) < 1e-9);
-});
-await test('tombola: rimborso massivo di un giocatore (query where + transazione)', async () => {
-    await TombolaService.refundPlayerTickets('u-std', 'Mario');
-    await waitFor(() => tTickets.filter(t => t.playerId === 'u-std').length === 0);
-    assert.equal(tTickets.length, 6);
-});
-await test('tombola: avvio gioco + estrazione genera vincite', async () => {
+await test('tombola: avvio, estrazione casuale e scelta (sacchetto), annulla ultimo', async () => {
     await TombolaService.startGame();
-    await waitFor(() => tConfig.status === 'active');
-    for (let i = 0; i < 40; i++) await TombolaService.manualExtraction();
-    await waitFor(() => tConfig.extractedNumbers?.length === 40);
-    const wins = await db.collection('tombola_wins').get();
-    assert.ok(wins.size > 0, 'dopo 40 estrazioni su 6 cartelle ci devono essere vincite');
-    assert.ok(wins.docs[0].id.includes('_'));
+    await waitFor(() => tConfig.status === 'active' && tConfig.salesOpen === false);
+    await TombolaService.extract(42);
+    await assert.rejects(TombolaService.extract(42), /già uscito/);
+    for (let i = 0; i < 10; i++) await TombolaService.extract();
+    await waitFor(() => tConfig.extractedNumbers.length === 11);
+    assert.equal(new Set(tConfig.extractedNumbers).size, 11);
+    await TombolaService.undoLast();
+    await waitFor(() => tConfig.extractedNumbers.length === 10);
 });
-await test('tombola: annullamento totale (get collezione + transazione con molte letture)', async () => {
-    await TombolaService.refundAllGameTickets();
-    await waitFor(() => tTickets.length === 0 && tConfig.status === 'pending');
-    assert.equal(tConfig.jackpot, 0);
-    assert.equal((await db.collection('tombola_wins').get()).size, 0);
+await test('tombola: pagamento premio -> uscita dalla cassa bar, una volta sola', async () => {
+    await TombolaService.payPrize('ambo', 1.2, ['Mario'], 'Tombola');
+    await waitFor(() => tConfig.paidPrizes.includes('ambo'));
+    await waitFor(() => cash.some(c => /Ambo: Mario/.test(c.reason) && c.type === 'withdrawal' && c.amount === 1.2));
+    await assert.rejects(TombolaService.payPrize('ambo', 1.2, ['Mario'], 'Tombola'), /già pagato/);
+});
+await test('tombola: nuova partita azzera cartelle e numeri, salva lo storico', async () => {
+    await TombolaService.endGame();
+    await TombolaService.newGame({ title: 'Tombola' });
+    await waitFor(() => tTickets.length === 0 && tConfig.status === 'pending' && tConfig.extractedNumbers.length === 0);
+    const hist = await db.collection('tombola').get();
+    assert.ok(hist.docs.some(d => d.id.startsWith('storico_')));
 });
 
 // --- Analotto ----------------------------------------------------------------------
