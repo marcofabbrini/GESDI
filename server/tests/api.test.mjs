@@ -159,13 +159,13 @@ await test('nomi collezione/id non validi -> 422', async () => {
 
 // --- Concorrenza (transazioni ottimistiche) ------------------------------------
 await test('lettura con versione: commit ok se invariata, 409 se cambiata', async () => {
-    await std.commit([set('tombola', 'config', { jackpot: 10 })]);
-    const d = await std.call('getDoc', { c: 'tombola', id: 'config' });
-    let r = await std.commit([upd('tombola', 'config', { jackpot: 20 })], [{ c: 'tombola', id: 'config', v: d.version }]);
+    await std.commit([set('demo_cfg', 'config', { jackpot: 10 })]);
+    const d = await std.call('getDoc', { c: 'demo_cfg', id: 'config' });
+    let r = await std.commit([upd('demo_cfg', 'config', { jackpot: 20 })], [{ c: 'demo_cfg', id: 'config', v: d.version }]);
     assert.equal(r.status, 200);
-    r = await std.commit([upd('tombola', 'config', { jackpot: 30 })], [{ c: 'tombola', id: 'config', v: d.version }]);
+    r = await std.commit([upd('demo_cfg', 'config', { jackpot: 30 })], [{ c: 'demo_cfg', id: 'config', v: d.version }]);
     assert.equal(r.status, 409);
-    assert.equal((await std.call('getDoc', { c: 'tombola', id: 'config' })).data.jackpot, 20);
+    assert.equal((await std.call('getDoc', { c: 'demo_cfg', id: 'config' })).data.jackpot, 20);
 });
 await test('lettura di documento inesistente (v=0): 409 se nel frattempo è stato creato', async () => {
     let r = await std.commit([set('x_new', 'a', { v: 1 })], [{ c: 'x_new', id: 'a', v: 0 }]);
@@ -217,8 +217,8 @@ await test('sync: invia i dati la prima volta, poi "unchanged" finché non cambi
 });
 await test('sync: documento singolo, esistente e inesistente', async () => {
     const r = await std.call('sync', { subs: [
-        { id: 'a', kind: 'doc', collection: 'tombola', docId: 'config', rev: null },
-        { id: 'b', kind: 'doc', collection: 'tombola', docId: 'nonesiste', rev: null },
+        { id: 'a', kind: 'doc', collection: 'demo_cfg', docId: 'config', rev: null },
+        { id: 'b', kind: 'doc', collection: 'demo_cfg', docId: 'nonesiste', rev: null },
     ] });
     assert.equal(r.results[0].exists, true); assert.equal(r.results[0].data.jackpot, 20);
     assert.equal(r.results[1].exists, false);
@@ -699,6 +699,21 @@ await test('sedi: tenant.public restituisce solo il nome (anche senza accesso)',
     assert.equal((await new Client().call('tenant.public', {})).name, 'Distaccamento VVF Montepulciano');
     assert.equal((await new Client().call('tenant.public', { tenant: 'inesistente' })).name, null);
     assert.equal((await new Client().call('tenant.public', { tenant: "x' OR 1=1" })).name, null);
+});
+
+await test('tombola: configurazione ed estrazioni solo a chi la gestisce, cartelle create da tutti', async () => {
+    const u = new Client(); assert.equal((await u.login('Mario Rossi', 'mariopw')).status, 200);
+    const a = new Client(); await a.login('anna', 'annapw');
+    const m = new Client(); await m.login('marco manager', 'mgrpw');
+    const cfg = { op: 'set', c: 'tombola', id: 'config', data: { status: 'active', extractedNumbers: [7] }, merge: true };
+    assert.equal((await u.commit([cfg])).status, 403);
+    assert.equal((await m.commit([cfg])).status, 403);
+    assert.equal((await a.commit([cfg])).status, 200);
+    const tk = { op: 'set', c: 'tombola_tickets', id: 'tk1', data: { playerId: 'u-std', numbers: [1] } };
+    assert.equal((await u.commit([tk])).status, 200);
+    assert.equal((await u.commit([{ op: 'delete', c: 'tombola_tickets', id: 'tk1' }])).status, 403);
+    assert.equal((await u.commit([{ ...tk, data: { playerId: 'u-std', numbers: [2] } }])).status, 403);
+    assert.equal((await m.commit([{ op: 'delete', c: 'tombola_tickets', id: 'tk1' }])).status, 200);
 });
 
 

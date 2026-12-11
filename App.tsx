@@ -7,7 +7,7 @@ import TillSelection from './components/TillSelection';
 import TillView from './components/TillView';
 import ReportsView from './components/ReportsView';
 import AdminView from './components/AdminView';
-import TombolaView from './components/TombolaView';
+import TombolaView, { useCanManageTombola } from './components/TombolaView';
 import GamesHub from './components/GamesHub';
 import AnalottoView from './components/AnalottoView';
 import DiceGame from './components/DiceGame';
@@ -25,6 +25,7 @@ import { AuthUser } from './types';
 import { BellIcon } from './components/Icons';
 import { AnalottoProvider, useAnalotto } from './contexts/AnalottoContext';
 import { TombolaProvider, useTombola } from './contexts/TombolaContext';
+import { TombolaService } from './services/tombolaService';
 import { BarProvider, useBar } from './contexts/BarContext';
 import { LotteryProvider, useLottery } from './contexts/LotteryContext';
 
@@ -53,11 +54,9 @@ const AppContent: React.FC = () => {
     } = useAnalotto();
 
     const {
-        config: tombolaConfig, tickets: tombolaTickets, wins: tombolaWins,
-        buyTicket: handleBuyTombolaTicketInternal, refundTicket: handleRefundTombolaTicket,
-        startGame: handleTombolaStartInternal, manualExtraction: handleManualTombolaExtraction,
-        updateConfig: handleUpdateTombolaConfig, transferFunds: handleTransferTombolaFunds
+        config: tombolaConfig, tickets: tombolaTickets, createTicketsForOrder, startGame: handleTombolaStartInternal,
     } = useTombola();
+    const canManageTombola = useCanManageTombola();
 
     const {
         config: lotteryConfig, tickets: lotteryTickets,
@@ -111,14 +110,14 @@ const AppContent: React.FC = () => {
         if (permission === 'granted') new Notification("Notifiche Attivate!", { body: "Riceverai avvisi dal Bar VVF." });
     };
 
-    const handleBuyTombolaTicket = async (staffId: string, quantity: number) => {
-        const member = staff.find(s => s.id === staffId);
-        if (member) await handleBuyTombolaTicketInternal(staffId, member.name, quantity);
+    const handleBuyTombolaTickets = async (p: { orderId: string; staffId: string; singles: number; series: number }) => {
+        const member = staff.find(s => s.id === p.staffId);
+        if (member) await createTicketsForOrder({ orderId: p.orderId, playerId: p.staffId, playerName: member.name, singles: p.singles, series: p.series });
     };
 
     const handleTombolaStart = async () => {
         await handleTombolaStartInternal();
-        await sendNotification("TOMBOLA INIZIATA! 🎟️", "L'estrazione è partita. Corri a controllare la tua cartella!", "Sistema");
+        await sendNotification("TOMBOLA DI NATALE INIZIATA! 🎄", "L'estrazione è partita. Corri a controllare le tue cartelle!", "Sistema");
     };
 
     // --- RENDER CONTENT ---
@@ -151,7 +150,7 @@ const AppContent: React.FC = () => {
                 onPlaceAnalottoBet={handlePlaceAnalottoBet} 
                 tombolaConfig={tombolaConfig} 
                 tombolaTickets={tombolaTickets} 
-                onBuyTombolaTicket={handleBuyTombolaTicket} 
+                onBuyTombolaTickets={handleBuyTombolaTickets} 
                 lotteryConfig={lotteryConfig}
                 lotteryTickets={lotteryTickets}
                 onBuyLotteryTicket={async (staffId, quantity) => {
@@ -165,17 +164,10 @@ const AppContent: React.FC = () => {
             case 'lottery': return <LotteryView onGoBack={() => setView('games')} config={lotteryConfig} tickets={lotteryTickets} staff={staff} />;
             case 'tombola': 
                 if (!tombolaConfig) return <div className="flex items-center justify-center min-h-dvh"><div className="animate-spin rounded-full h-16 w-16 border-b-2 border-primary"></div></div>;
-                return <TombolaView 
-                onGoBack={() => setView('selection')} 
-                config={tombolaConfig} tickets={tombolaTickets} wins={tombolaWins} 
-                onBuyTicket={handleBuyTombolaTicket} onRefundTicket={handleRefundTombolaTicket}
-                staff={staff} onStartGame={handleTombolaStart} isSuperAdmin={isSuperAdmin} 
-                onTransferFunds={(amount) => handleTransferTombolaFunds(amount)}
-                onUpdateTombolaConfig={handleUpdateTombolaConfig} tillColors={tillColors} onManualExtraction={handleManualTombolaExtraction}
-            />;
+                return <TombolaView onGoBack={() => setView('games')} staff={staff} onStartGame={handleTombolaStart} onOpenSettings={() => setView('admin')} />;
             case 'analotto': return <AnalottoView onGoBack={() => setView('selection')} config={analottoConfig} bets={analottoBets} extractions={analottoExtractions} staff={staff} onPlaceBet={handlePlaceAnalottoBet} onRunExtraction={handleAnalottoExtraction} isSuperAdmin={isSuperAdmin} onTransferFunds={(amount) => handleTransferAnalottoFunds(amount)} onUpdateConfig={handleUpdateAnalottoConfig} onConfirmTicket={handleConfirmAnalottoTicket} />;
             case 'dice': return <DiceGame onGoBack={() => setView('selection')} staff={staff} shiftSettings={shiftSettings} attendanceRecords={attendanceRecords} />;
-            case 'games': return <GamesHub onGoBack={() => setView('selection')} onPlayTombola={() => setView('tombola')} onPlayAnalotto={() => setView('analotto')} onPlayDice={() => setView('dice')} onOpen3DViewer={() => setView('3d_viewer')} onPlayLottery={() => setView('lottery')} tombolaConfig={tombolaConfig} analottoConfig={analottoConfig} lotteryConfig={lotteryConfig} />;
+            case 'games': return <GamesHub onGoBack={() => setView('selection')} onPlayTombola={() => setView('tombola')} onPlayAnalotto={() => setView('analotto')} onPlayDice={() => setView('dice')} onOpen3DViewer={() => setView('3d_viewer')} onPlayLottery={() => setView('lottery')} tombolaConfig={tombolaConfig} analottoConfig={analottoConfig} lotteryConfig={lotteryConfig} canManageTombola={canManageTombola} />;
             case 'calendar': return <ShiftCalendar onGoBack={() => setView('selection')} tillColors={tillColors} shiftSettings={shiftSettings} />;
             case '3d_viewer': return <InteractiveModelViewer onGoBack={() => setView('games')} />;
             case 'attendance_view': return <AttendanceCalendar 
@@ -205,7 +197,7 @@ const AppContent: React.FC = () => {
             case 'interventions': return <InterventionsView onGoBack={() => setView('selection')} staff={staff} isSuperAdmin={isSuperAdmin} />;
             case 'admin': return <AdminView 
                 onGoBack={() => setView('selection')} orders={orders} tills={TILLS} tillColors={tillColors} products={products} staff={staff} cashMovements={cashMovements}
-                onUpdateTillColors={updateTillColors} onDeleteOrders={(ids, em) => deleteOrders(ids, em)} onPermanentDeleteOrder={permanentDeleteOrder} onUpdateOrder={updateOrder}
+                onUpdateTillColors={updateTillColors} onDeleteOrders={async (ids, em) => { await deleteOrders(ids, em); await TombolaService.removeTicketsForOrders(ids).catch(e => console.error('Tombola: cartelle non rimosse', e)); }} onPermanentDeleteOrder={permanentDeleteOrder} onUpdateOrder={updateOrder}
                 onAddProduct={(p) => addProduct(p, currentUser?.email || 'admin')} onUpdateProduct={updateProduct} onDeleteProduct={deleteProduct}
                 onAddStaff={addStaff} onUpdateStaff={updateStaff} onDeleteStaff={deleteStaff}
                 onAddCashMovement={addCashMovement} onUpdateMovement={updateCashMovement} onDeleteMovement={deleteCashMovement} onPermanentDeleteMovement={permanentDeleteMovement}
@@ -226,6 +218,7 @@ const AppContent: React.FC = () => {
                 onSelectReports={() => setView('reports')} 
                 onSelectAdmin={() => setView('admin')} 
                 onSelectGames={() => setView('games')} 
+                onSelectTombola={() => setView('tombola')} 
                 onSelectCalendar={() => setView('calendar')} 
                 onSelectAttendance={() => setView('attendance_view')} 
                 onSelectFleet={() => setView('vehicle_booking')}

@@ -1,0 +1,185 @@
+import React, { useEffect, useState } from 'react';
+import { TombolaConfig, TombolaExtractionMode, TombolaPrize } from '../types';
+import { useTombola } from '../contexts/TombolaContext';
+import { normalizeConfig, percentSum, PRIZE_HINTS, PRIZE_LABELS, prizeValueLabel, totalCollected } from '../utils/tombola';
+
+/** Pannello admin › Tombola di Natale: prezzi, premi e modalità di estrazione. */
+const TombolaSettings: React.FC<{ onOpenGame?: () => void }> = ({ onOpenGame }) => {
+    const { config, tickets, updateConfig } = useTombola();
+    const [draft, setDraft] = useState<TombolaConfig | null>(null);
+    const [saving, setSaving] = useState(false);
+    const [saved, setSaved] = useState(false);
+    const [dirty, setDirty] = useState(false);
+
+    // Finché non si modifica nulla, il modulo segue la configurazione salvata (anche se cambia da un altro dispositivo).
+    useEffect(() => { if (config && !dirty) setDraft(normalizeConfig(config)); }, [config, dirty]);
+    if (!config || !draft) return <p className="text-sm text-slate-400 p-4">Caricamento…</p>;
+
+    const set = <K extends keyof TombolaConfig>(k: K, v: TombolaConfig[K]) => { setDraft({ ...draft, [k]: v }); setSaved(false); setDirty(true); };
+    const setPrize = (id: string, patch: Partial<TombolaPrize>) => set('prizes', draft.prizes.map(p => p.id === id ? { ...p, ...patch } : p));
+    const num = (v: string) => { const n = parseFloat(v.replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+
+    const locked = config.status !== 'pending'; // a partita iniziata prezzi e premi non si toccano
+    const pct = percentSum(draft.prizes);
+    const collected = totalCollected(tickets, config);
+    const jackpotPreview = Math.round(collected * (draft.jackpotPercent ?? 80)) / 100;
+
+    const save = async () => {
+        if (pct > 100) return alert(`Le quote percentuali dei premi sommano al ${pct}%: non possono superare il 100%.`);
+        setSaving(true);
+        try {
+            await updateConfig({
+                title: draft.title, salesOpen: draft.salesOpen, eventDate: draft.eventDate || null,
+                ticketPriceSingle: draft.ticketPriceSingle, ticketPriceBundle: draft.ticketPriceBundle, bundleEnabled: draft.bundleEnabled,
+                maxTickets: draft.maxTickets, maxTicketsPerPerson: draft.maxTicketsPerPerson, minTicketsToStart: draft.minTicketsToStart,
+                jackpotPercent: draft.jackpotPercent, prizes: draft.prizes,
+                extractionMode: draft.extractionMode, autoIntervalSec: draft.autoIntervalSec,
+            });
+            setSaved(true);
+            setDirty(false);
+        } catch (e: any) { alert(e?.message || 'Salvataggio non riuscito.'); }
+        finally { setSaving(false); }
+    };
+
+    const field = 'w-full border border-slate-300 p-2 rounded bg-white text-sm disabled:bg-slate-100 disabled:text-slate-400';
+    const label = 'text-xs font-bold text-slate-500 block mb-1';
+
+    return (
+        <div className="space-y-6">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2 py-1 rounded-full bg-red-100 text-red-800 font-bold">Stato: {config.status === 'pending' ? (config.salesOpen ? 'vendite aperte' : 'in preparazione') : config.status === 'active' ? 'estrazione in corso' : 'conclusa'}</span>
+                <span className="px-2 py-1 rounded-full bg-slate-100 text-slate-700 font-bold">{tickets.length} cartelle · incasso €{collected.toFixed(2)} · montepremi €{config.jackpot.toFixed(2)}</span>
+                {onOpenGame && <button onClick={onOpenGame} className="ml-auto px-3 py-1 rounded-full bg-green-600 text-white font-bold">Apri la tombola →</button>}
+            </div>
+            <div className={`flex items-center gap-3 p-3 rounded-lg border-2 ${config.visible ? 'border-green-500 bg-green-50' : 'border-amber-400 bg-amber-50'}`}>
+                <button type="button" role="switch" aria-checked={!!config.visible} disabled={saving}
+                    onClick={async () => { setSaving(true); try { await updateConfig({ visible: !config.visible }); } catch (e: any) { alert(e?.message || 'Operazione non riuscita.'); } finally { setSaving(false); } }}
+                    className={`relative w-14 h-8 rounded-full transition-colors shrink-0 ${config.visible ? 'bg-green-600' : 'bg-slate-300'}`}>
+                    <span className={`absolute top-1 w-6 h-6 rounded-full bg-white shadow transition-all ${config.visible ? 'left-7' : 'left-1'}`} />
+                </button>
+                <div>
+                    <p className="font-bold text-sm text-slate-800">{config.visible ? 'Tombola visibile a tutti' : 'Tombola nascosta'}</p>
+                    <p className="text-[11px] text-slate-500">{config.visible ? 'Compare nella pagina principale, nei Giochi e (con vendite aperte) in cassa.' : 'La vedono solo gli amministratori: puoi prepararla con calma e accenderla quando vuoi.'}</p>
+                </div>
+            </div>
+            {locked && <p className="text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded p-2">La partita è iniziata: prezzi e premi sono bloccati fino alla prossima partita. La modalità di estrazione si può cambiare.</p>}
+
+            {/* GENERALE E PREZZI */}
+            <div>
+                <h4 className="text-xs font-black text-slate-700 uppercase mb-3">🎟️ Cartelle e prezzi</h4>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div className="col-span-2">
+                        <label className={label}>Nome della tombola</label>
+                        <input className={field} value={draft.title || ''} onChange={e => set('title', e.target.value)} />
+                    </div>
+                    <div className="col-span-2">
+                        <label className={label}>Data e ora dell'estrazione (facoltativa)</label>
+                        <input type="datetime-local" className={field} value={draft.eventDate ? draft.eventDate.slice(0, 16) : ''} onChange={e => set('eventDate', e.target.value || null)} />
+                    </div>
+                    <div>
+                        <label className={label}>Prezzo cartella (€)</label>
+                        <input type="number" step="0.5" min="0" disabled={locked} className={field} value={draft.ticketPriceSingle} onChange={e => set('ticketPriceSingle', num(e.target.value))} />
+                    </div>
+                    <div>
+                        <label className={label}>
+                            <input type="checkbox" disabled={locked} className="mr-1 align-middle" checked={draft.bundleEnabled !== false} onChange={e => set('bundleEnabled', e.target.checked)} />
+                            Serie da 6 (€)
+                        </label>
+                        <input type="number" step="0.5" min="0" disabled={locked || draft.bundleEnabled === false} className={field} value={draft.ticketPriceBundle} onChange={e => set('ticketPriceBundle', num(e.target.value))} />
+                    </div>
+                    <div>
+                        <label className={label}>Max cartelle totali</label>
+                        <input type="number" min="1" disabled={locked} className={field} value={draft.maxTickets} onChange={e => set('maxTickets', Math.round(num(e.target.value)))} />
+                    </div>
+                    <div>
+                        <label className={label}>Max cartelle a persona (0 = nessun limite)</label>
+                        <input type="number" min="0" disabled={locked} className={field} value={draft.maxTicketsPerPerson || 0} onChange={e => set('maxTicketsPerPerson', Math.round(num(e.target.value)))} />
+                    </div>
+                    <div>
+                        <label className={label}>Minimo cartelle per iniziare</label>
+                        <input type="number" min="1" disabled={locked} className={field} value={draft.minTicketsToStart} onChange={e => set('minTicketsToStart', Math.round(num(e.target.value)))} />
+                    </div>
+                    <div>
+                        <label className={label}>% incasso al montepremi</label>
+                        <input type="number" min="0" max="100" disabled={locked} className={field} value={draft.jackpotPercent ?? 80} onChange={e => set('jackpotPercent', Math.min(100, Math.max(0, num(e.target.value))))} />
+                        <p className="text-[10px] text-slate-400 mt-1">Il {100 - (draft.jackpotPercent ?? 80)}% resta al bar</p>
+                    </div>
+                    <div className="col-span-2 flex items-end">
+                        <label className="flex items-center gap-2 font-bold text-slate-700 text-sm">
+                            <input type="checkbox" disabled={locked} className="w-5 h-5" checked={!!draft.salesOpen} onChange={e => set('salesOpen', e.target.checked)} />
+                            Vendita aperta in cassa bar
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            {/* PREMI */}
+            <div>
+                <h4 className="text-xs font-black text-slate-700 uppercase mb-1">🏆 Premi</h4>
+                <p className="text-[11px] text-slate-400 mb-3">Quota % del montepremi, importo fisso in € oppure premio in natura. A pari merito il premio in denaro si divide.</p>
+                <div className="space-y-2">
+                    {draft.prizes.map(p => (
+                        <div key={p.id} className={`grid grid-cols-12 gap-2 items-center p-2 rounded-lg border ${p.enabled ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100 opacity-60'}`}>
+                            <label className="col-span-12 md:col-span-3 flex items-center gap-2">
+                                <input type="checkbox" disabled={locked} className="w-4 h-4" checked={p.enabled} onChange={e => setPrize(p.id, { enabled: e.target.checked })} />
+                                <span>
+                                    <span className="font-bold text-sm text-slate-800">{PRIZE_LABELS[p.id]}</span>
+                                    <span className="block text-[10px] text-slate-400">{PRIZE_HINTS[p.id]}</span>
+                                </span>
+                            </label>
+                            <select disabled={locked || !p.enabled} className={`${field} col-span-5 md:col-span-3`} value={p.mode} onChange={e => setPrize(p.id, { mode: e.target.value as TombolaPrize['mode'] })}>
+                                <option value="percent">% del montepremi</option>
+                                <option value="fixed">Importo fisso €</option>
+                                <option value="item">Premio in natura</option>
+                            </select>
+                            {p.mode === 'item' ? (
+                                <input disabled={locked || !p.enabled} className={`${field} col-span-7 md:col-span-4`} placeholder="Es. Panettone, cesto natalizio…" value={p.item || ''} onChange={e => setPrize(p.id, { item: e.target.value })} />
+                            ) : (
+                                <input type="number" step={p.mode === 'percent' ? 1 : 0.5} min="0" disabled={locked || !p.enabled} className={`${field} col-span-7 md:col-span-4`} value={p.value} onChange={e => setPrize(p.id, { value: num(e.target.value) })} />
+                            )}
+                            <span className="col-span-12 md:col-span-2 text-right text-xs font-bold text-slate-600">
+                                {p.enabled ? `≈ ${prizeValueLabel(p, jackpotPreview)}` : 'disattivato'}
+                            </span>
+                        </div>
+                    ))}
+                </div>
+                <p className={`text-xs mt-2 font-bold ${pct > 100 ? 'text-red-600' : pct < 100 ? 'text-amber-600' : 'text-green-700'}`}>
+                    Quote percentuali assegnate: {pct}% del montepremi{pct < 100 ? ` (il ${100 - pct}% non assegnato resta in cassa)` : ''}{pct > 100 ? ' – troppo!' : ''}
+                </p>
+            </div>
+
+            {/* ESTRAZIONE */}
+            <div>
+                <h4 className="text-xs font-black text-slate-700 uppercase mb-3">🎱 Modalità di estrazione</h4>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    {([
+                        ['manual', 'Manuale', 'Chi gestisce preme "Estrai numero" e l\'app sceglie un numero a caso.'],
+                        ['auto', 'Automatica', 'L\'app estrae un numero ogni N secondi dal dispositivo di regia (es. PC collegato alla TV). Si può mettere in pausa.'],
+                        ['bag', 'Sacchetto', 'Si estrae dal sacchetto vero: chi gestisce tocca sul tabellone il numero uscito.'],
+                    ] as [TombolaExtractionMode, string, string][]).map(([id, name, desc]) => (
+                        <label key={id} className={`p-3 rounded-lg border-2 cursor-pointer ${draft.extractionMode === id ? 'border-green-600 bg-green-50' : 'border-slate-200 bg-white'}`}>
+                            <input type="radio" name="tmb-mode" className="mr-2" checked={draft.extractionMode === id} onChange={() => set('extractionMode', id)} />
+                            <span className="font-bold text-sm">{name}</span>
+                            <span className="block text-[11px] text-slate-500 mt-1">{desc}</span>
+                        </label>
+                    ))}
+                </div>
+                {draft.extractionMode === 'auto' && (
+                    <div className="mt-3 max-w-xs">
+                        <label className={label}>Secondi tra un numero e l'altro</label>
+                        <input type="number" min="3" max="600" className={field} value={draft.autoIntervalSec || 20} onChange={e => set('autoIntervalSec', Math.max(3, Math.round(num(e.target.value))))} />
+                    </div>
+                )}
+            </div>
+
+            <div className="flex items-center gap-3">
+                <button onClick={save} disabled={saving} className="bg-green-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-green-700 shadow-sm">
+                    {saving ? 'Salvataggio…' : 'Salva impostazioni tombola'}
+                </button>
+                {saved && <span className="text-xs font-bold text-green-700">Salvato ✓</span>}
+            </div>
+        </div>
+    );
+};
+
+export default TombolaSettings;

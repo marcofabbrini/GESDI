@@ -61,7 +61,7 @@ interface BarContextType {
     updateStaff: (s: StaffMember) => Promise<void>;
     deleteStaff: (id: string) => Promise<void>;
     
-    completeOrder: (o: Omit<Order, 'id'>) => Promise<void>;
+    completeOrder: (o: Omit<Order, 'id'>, id?: string) => Promise<void>;
     updateOrder: (o: Order) => Promise<void>;
     deleteOrders: (ids: string[], user: string) => Promise<void>;
     permanentDeleteOrder: (id: string) => Promise<void>;
@@ -246,7 +246,7 @@ export const BarProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updateStaff = (s: StaffMember) => BarService.updateStaff(s);
     const deleteStaff = (id: string) => BarService.deleteStaff(id);
 
-    const completeOrder = async (o: Omit<Order, 'id'>) => { await BarService.addOrder(o); };
+    const completeOrder = async (o: Omit<Order, 'id'>, id?: string) => { await BarService.addOrder(o, id); };
     const updateOrder = (o: Order) => BarService.updateOrder(o);
     const deleteOrders = async (ids: string[], user: string) => {
         for (const id of ids) await BarService.deleteOrder(id, user);

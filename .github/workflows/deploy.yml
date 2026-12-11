@@ -31,6 +31,7 @@ jobs:
         run: |
           npx tsc --noEmit
           node tests/migrate.test.mjs
+          npx tsx tests/tombola-logic.test.ts
 
       - name: Compila e crea il pacchetto
         run: npm run package:deploy

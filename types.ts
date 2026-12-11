@@ -111,18 +111,47 @@ export interface AttendanceRecord {
     substitutionNames?: Record<string, string>;
 }
 
+export type TombolaPrizeId = 'ambo' | 'terno' | 'quaterna' | 'cinquina' | 'tombola' | 'tombolino';
+
+/** Premio: quota % del montepremi, importo fisso in euro oppure premio in natura. */
+export interface TombolaPrize {
+    id: TombolaPrizeId;
+    enabled: boolean;
+    mode: 'percent' | 'fixed' | 'item';
+    value: number;
+    item?: string;
+}
+
+export type TombolaExtractionMode = 'manual' | 'auto' | 'bag';
+
 export interface TombolaConfig {
+    title?: string;
+    /** Visibile a tutti (menu Giochi, pagina principale e cassa). Spenta: la vedono solo gli amministratori. */
+    visible?: boolean;
+    /** pending = vendite / attesa, active = estrazione in corso, completed = partita conclusa */
     status: 'pending' | 'active' | 'completed';
+    salesOpen?: boolean;
     maxTickets: number;
+    maxTicketsPerPerson?: number;
     minTicketsToStart: number;
     ticketPriceSingle: number;
     ticketPriceBundle: number;
+    bundleEnabled?: boolean;
+    /** Percentuale dell'incasso destinata al montepremi (il resto resta al bar). */
+    jackpotPercent?: number;
+    prizes: TombolaPrize[];
+    extractionMode?: TombolaExtractionMode;
+    autoIntervalSec?: number;
+    autoRunning?: boolean;
+    eventDate?: string | null;
+    /** Calcolato dalle cartelle vendute (non salvato). */
     jackpot: number;
     lastExtraction: string;
     extractedNumbers: number[];
-    targetDate?: string | null;
     gameStartTime?: string | null;
-    rules?: string; 
+    /** Premi già pagati (id premio). */
+    paidPrizes?: TombolaPrizeId[];
+    rules?: string;
 }
 
 export interface TombolaTicket {
@@ -130,6 +159,10 @@ export interface TombolaTicket {
     playerId: string;
     playerName: string;
     numbers: number[];
+    /** 3 righe da 5 numeri. */
+    rows?: number[][];
+    serieId?: string;
+    orderId?: string;
     purchaseTime: string;
     pricePaid?: number;
 }

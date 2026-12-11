@@ -14,6 +14,7 @@ interface TillSelectionProps {
     onSelectReports: () => void;
     onSelectAdmin: () => void;
     onSelectGames: () => void;
+    onSelectTombola?: () => void;
     onSelectCalendar: () => void;
     onSelectAttendance: () => void;
     onSelectFleet: () => void;
@@ -39,7 +40,7 @@ interface WeatherData {
     weathercode: number;
 }
 
-const TillSelection: React.FC<TillSelectionProps> = ({ tills, onSelectTill, onSelectReports, onSelectAdmin, onSelectGames, onSelectCalendar, onSelectAttendance, onSelectFleet, onSelectLaundry, onSelectInterventions, onSelectOperationalVehicles, tillColors, seasonalityConfig, shiftSettings, tombolaConfig, isSuperAdmin, notificationPermission, onRequestNotification, reminders = [], onToggleReminder, operationalVehicles = [], vehicles = [], vehicleChecks = [] }) => {
+const TillSelection: React.FC<TillSelectionProps> = ({ tills, onSelectTill, onSelectReports, onSelectAdmin, onSelectGames, onSelectTombola, onSelectCalendar, onSelectAttendance, onSelectFleet, onSelectLaundry, onSelectInterventions, onSelectOperationalVehicles, tillColors, seasonalityConfig, shiftSettings, tombolaConfig, isSuperAdmin, notificationPermission, onRequestNotification, reminders = [], onToggleReminder, operationalVehicles = [], vehicles = [], vehicleChecks = [] }) => {
     
     // Context for Reliable Time & Auth
     const { getNow, activeBarUser, logoutBarUser, staff, updateStaff, availableRoles, vehicleBookings, tenant, moduleEnabled } = useBar();
@@ -795,6 +796,31 @@ const TillSelection: React.FC<TillSelectionProps> = ({ tills, onSelectTill, onSe
                 {/* --- 2. SEZIONE CENTRALE: GRIGLIA FUNZIONALE A 2 COLONNE FISSE --- */}
                 <div className="w-full md:w-3/4 lg:w-2/3 px-4 grid grid-cols-2 gap-3 md:gap-4 mb-4">
                     
+                    {/* TOMBOLA DI NATALE: accesso diretto quando è visibile */}
+                    {moduleEnabled('games') && tombolaConfig?.visible && onSelectTombola && (
+                    <button
+                        onClick={onSelectTombola}
+                        className="col-span-2 w-full rounded-2xl shadow-[0_0_20px_rgba(220,38,38,0.35)] border-2 border-amber-400 p-3 md:p-4 relative overflow-hidden transition-all duration-300 group transform active:scale-95 flex items-center gap-3 md:gap-4 text-left bg-gradient-to-r from-red-700 via-red-800 to-green-900 text-white"
+                    >
+                        <div className="absolute inset-0 opacity-15 text-xl leading-8 tracking-[1.2rem] overflow-hidden select-none pointer-events-none" aria-hidden>{'❄ '.repeat(80)}</div>
+                        <span className="relative text-4xl md:text-6xl group-hover:scale-110 transition-transform drop-shadow">🎄</span>
+                        <div className="relative flex-grow min-w-0">
+                            <span className="block font-black text-[15px] leading-tight md:text-2xl uppercase md:tracking-widest text-amber-300">{tombolaConfig.title || 'Tombola di Natale'}</span>
+                            <span className="block text-[10px] md:text-sm font-bold text-red-100 uppercase md:tracking-wider mt-0.5">
+                                {tombolaConfig.status === 'active' ? `In corso · ${tombolaNumberCount}/90 numeri`
+                                    : tombolaConfig.status === 'completed' ? 'Partita conclusa · guarda i vincitori'
+                                    : tombolaConfig.salesOpen ? 'Cartelle in vendita al bar' : 'In arrivo'}
+                            </span>
+                        </div>
+                        {tombolaConfig.status === 'active' && tombolaConfig.extractedNumbers?.length > 0 && (
+                            <span className="relative w-12 h-12 md:w-14 md:h-14 rounded-full bg-white text-red-800 font-black text-xl md:text-2xl flex items-center justify-center border-4 border-amber-300 shadow-lg shrink-0">
+                                {tombolaConfig.extractedNumbers[tombolaConfig.extractedNumbers.length - 1]}
+                            </span>
+                        )}
+                        <span className="relative hidden sm:inline bg-amber-400 text-red-900 font-black text-xs uppercase px-3 py-2 rounded-full shrink-0">Apri</span>
+                    </button>
+                    )}
+
                     {/* 1. INTERVENTI */}
                     {moduleEnabled('interventions') && (
                     <button 

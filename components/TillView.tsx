@@ -1,6 +1,8 @@
 
 import { useScrollTop } from '../utils/useScrollTop';
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import { TOMBOLA_SINGLE_ID, TOMBOLA_SERIE_ID } from '../services/tombolaService';
+import { db } from '../lib/db';
 import { Order, OrderItem, Till, Product, StaffMember, TillColors, AnalottoBet, TombolaConfig, TombolaTicket, AttendanceRecord, GeneralSettings, AttendanceStatus, LotteryConfig, LotteryTicket } from '../types';
 import { VVF_GRADES } from '../constants';
 import OrderSummary from './OrderSummary';
@@ -18,13 +20,13 @@ interface TillViewProps {
     products: Product[];
     allStaff: StaffMember[];
     allOrders: Order[];
-    onCompleteOrder: (newOrder: Omit<Order, 'id'>) => Promise<void>;
+    onCompleteOrder: (newOrder: Omit<Order, 'id'>, id?: string) => Promise<void>;
     tillColors?: TillColors;
     onSaveAttendance?: (tillId: string, presentStaffIds: string[], dateOverride?: string, closedBy?: string, details?: Record<string, AttendanceStatus>, substitutionNames?: Record<string, string>) => Promise<void>;
     onPlaceAnalottoBet?: (bet: Omit<AnalottoBet, 'id' | 'timestamp'>) => Promise<void>;
     tombolaConfig?: TombolaConfig;
     tombolaTickets?: TombolaTicket[];
-    onBuyTombolaTicket?: (staffId: string, quantity: number) => Promise<void>;
+    onBuyTombolaTickets?: (p: { orderId: string; staffId: string; singles: number; series: number }) => Promise<void>;
     lotteryConfig?: LotteryConfig;
     lotteryTickets?: LotteryTicket[];
     onBuyLotteryTicket?: (staffId: string, quantity: number) => Promise<void>;
@@ -32,7 +34,9 @@ interface TillViewProps {
     generalSettings?: GeneralSettings;
 }
 
-const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttendance, products, allStaff, allOrders, onCompleteOrder, tillColors, onSaveAttendance, onPlaceAnalottoBet, tombolaConfig, tombolaTickets, onBuyTombolaTicket, lotteryConfig, lotteryTickets, onBuyLotteryTicket, attendanceRecords, generalSettings }) => {
+const newOrderId = () => db.collection('orders').doc().id;
+
+const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttendance, products, allStaff, allOrders, onCompleteOrder, tillColors, onSaveAttendance, onPlaceAnalottoBet, tombolaConfig, tombolaTickets, onBuyTombolaTickets, lotteryConfig, lotteryTickets, onBuyLotteryTicket, attendanceRecords, generalSettings }) => {
     const { getNow } = useBar();
     const [currentOrder, setCurrentOrder] = useState<OrderItem[]>([]);
     const [activeTab, setActiveTab] = useState<'order' | 'history'>('order');
@@ -55,12 +59,32 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
         };
     }, [lotteryConfig]);
 
-    const displayProducts = useMemo(() => {
-        if (lotteryProduct) {
-            return [lotteryProduct, ...products];
+    // TOMBOLA DI NATALE: cartelle vendute come prodotti "virtuali" (senza scorte)
+    const tombolaCapacity = useMemo(() => {
+        if (!tombolaConfig || !tombolaConfig.visible || tombolaConfig.status !== 'pending' || !tombolaConfig.salesOpen) return 0;
+        const sold = tombolaTickets?.length || 0;
+        const leftTotal = Math.max(0, (tombolaConfig.maxTickets || 0) - sold);
+        const perPerson = tombolaConfig.maxTicketsPerPerson || 0;
+        if (!perPerson || !selectedStaffId) return leftTotal;
+        const mine = (tombolaTickets || []).filter(t => t.playerId === selectedStaffId).length;
+        return Math.min(leftTotal, Math.max(0, perPerson - mine));
+    }, [tombolaConfig, tombolaTickets, selectedStaffId]);
+
+    const tombolaProducts: Product[] = useMemo(() => {
+        if (!tombolaConfig || !tombolaConfig.visible || tombolaConfig.status !== 'pending' || !tombolaConfig.salesOpen) return [];
+        const list: Product[] = [{
+            id: TOMBOLA_SINGLE_ID, name: 'Cartella Tombola', price: tombolaConfig.ticketPriceSingle,
+            stock: tombolaCapacity, category: 'Extra', icon: '🎄', isFavorite: true,
+        }];
+        if (tombolaConfig.bundleEnabled !== false && tombolaConfig.ticketPriceBundle > 0) {
+            list.push({ id: TOMBOLA_SERIE_ID, name: 'Serie 6 cartelle', price: tombolaConfig.ticketPriceBundle, stock: Math.floor(tombolaCapacity / 6), category: 'Extra', icon: '🎁', isFavorite: true });
         }
-        return products;
-    }, [products, lotteryProduct]);
+        return list;
+    }, [tombolaConfig, tombolaCapacity]);
+
+    const displayProducts = useMemo(() => {
+        return [...tombolaProducts, ...(lotteryProduct ? [lotteryProduct] : []), ...products];
+    }, [products, lotteryProduct, tombolaProducts]);
 
     // PRESENZE STATE
     const [presentStaffIds, setPresentStaffIds] = useState<string[]>([]);
@@ -243,6 +267,13 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
         const lotteryItem = currentOrder.find(item => item.product.id === 'LOTTERY_TICKET_FAKE_ID');
         const regularItems = currentOrder.filter(item => item.product.id !== 'LOTTERY_TICKET_FAKE_ID');
         
+        const tombolaSingles = currentOrder.find(item => item.product.id === TOMBOLA_SINGLE_ID)?.quantity || 0;
+        const tombolaSeries = currentOrder.find(item => item.product.id === TOMBOLA_SERIE_ID)?.quantity || 0;
+        if (tombolaSingles + tombolaSeries * 6 > tombolaCapacity) {
+            alert(`Cartelle tombola: ne restano disponibili ${tombolaCapacity} per questa persona.`);
+            return;
+        }
+
         const newOrder: Omit<Order, 'id'> = {
             items: currentOrder.map(item => ({ product: item.product, quantity: item.quantity })),
             total: cartTotal,
@@ -259,7 +290,13 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
                 await onBuyLotteryTicket(selectedStaffId, lotteryItem.quantity);
             }
             
-            await onCompleteOrder(newOrder);
+            const orderId = newOrderId();
+            // Prima le cartelle (verifica che le vendite siano ancora aperte), poi lo scontrino.
+            if ((tombolaSingles > 0 || tombolaSeries > 0) && onBuyTombolaTickets) {
+                await onBuyTombolaTickets({ orderId, staffId: selectedStaffId, singles: tombolaSingles, series: tombolaSeries });
+            }
+
+            await onCompleteOrder(newOrder, orderId);
             clearOrder();
         } catch (error: any) {
             console.error("Error completing order: ", error);
@@ -292,7 +329,7 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
             alert(`Errore nel completamento dell'ordine: ${msg}. Riprova.`);
             setIsCartOpen(true);
         }
-    }, [currentOrder, cartTotal, selectedStaffId, selectedStaffMember, till.id, onCompleteOrder, clearOrder, getNow]);
+    }, [currentOrder, cartTotal, selectedStaffId, selectedStaffMember, till.id, onCompleteOrder, clearOrder, getNow, tombolaCapacity, onBuyTombolaTickets, onBuyLotteryTicket]);
 
     const handleStaffSelection = (id: string) => {
         setIsAnimatingSelection(true);
