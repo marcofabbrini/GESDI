@@ -13,7 +13,11 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/check.yml
+
   deploy:
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,12 +30,6 @@ jobs:
 
       - name: Installa dipendenze
         run: npm ci
-
-      - name: Controlli (TypeScript + test migrazione)
-        run: |
-          npx tsc --noEmit
-          node tests/migrate.test.mjs
-          npx tsx tests/tombola-logic.test.ts
 
       - name: Compila e crea il pacchetto
         run: npm run package:deploy

@@ -3,7 +3,7 @@
 Applicazione web per la gestione delle attività del distaccamento VVF di Montepulciano
 (casse bar, presenze e turni, interventi, mezzi, lavanderia, giochi, report).
 
-Pubblicata su **https://marcofabbrini.com/vvf/gestionali/** con database **MySQL `Sql837388_4`**.
+Pubblicata su **https://marcofabbrini.com/vvf/gestionali/** con database **MySQL `Sql837388_5`**.
 
 ## Come è fatta
 
@@ -12,7 +12,7 @@ Pubblicata su **https://marcofabbrini.com/vvf/gestionali/** con database **MySQL
  ┌──────────────────────┐   HTTPS/JSON  ┌────────────────────────────┐
  │ App  (cartella /)    │ ────────────▶ │ /vvf/gestionali/api/       │      ┌──────────────┐
  │ lib/db.ts            │ ◀──────────── │ PHP 8.1+  (cartella server)│ ───▶ │ MySQL        │
- │ (sync ogni ~3 s)     │   sessione    │ login, permessi, scritture │      │ Sql837388_4  │
+ │ (sync ogni ~3 s)     │   sessione    │ login, permessi, scritture │      │ Sql837388_5  │
  └──────────────────────┘   (cookie)    └────────────────────────────┘      └──────────────┘
 ```
 
@@ -44,13 +44,16 @@ Le tabelle vengono create in automatico alla prima richiesta. Il primo utente (S
 ## Test
 
 ```bash
-# Backend + database di prova già avviati e con utenti di prova (php server/tests/seed.php)
-GESTIONALE_CONFIG=/percorso/config.php php server/tests/seed.php
-GD_TEST_URL=http://127.0.0.1:8099/index.php npm run test:api     # API, permessi, concorrenza
+# API, permessi, concorrenza: prepara il DB di prova (gesdi_test), avvia PHP e lancia i test.
+# Variabili GD_DB_HOST/PORT/NAME/USER/PASS. Il seed SVUOTA il database indicato: mai quello di produzione.
+npm run test:api
 GD_TEST_URL=http://127.0.0.1:8099/index.php npm run test:e2e     # servizi reali dell'app via nuovo livello dati
 node tests/migrate.test.mjs                                       # strumento di migrazione
 npx tsc --noEmit                                                  # controllo dei tipi
 ```
+
+Gli stessi controlli (tipi, build, test, test dell'API su MySQL) girano in automatico con
+`.github/workflows/check.yml` su ogni pull request e prima di ogni pubblicazione.
 
 `tests/ui.smoke.test.tsx` è un test dell'interfaccia completa (opzionale, richiede
 `npm i --no-save vitest jsdom @testing-library/react @testing-library/user-event`).

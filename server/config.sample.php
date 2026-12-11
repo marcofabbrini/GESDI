@@ -10,7 +10,7 @@ return [
         // Host MySQL: lo trovi nel pannello del tuo hosting (spesso NON è "localhost").
         'host' => 'localhost',
         'port' => 3306,
-        'name' => 'Sql837388_4',
+        'name' => 'Sql837388_5',
         // Utente e password del database (pannello hosting -> MySQL).
         'user' => 'Sql837388',
         'pass' => 'INSERISCI_LA_PASSWORD_DEL_DATABASE',

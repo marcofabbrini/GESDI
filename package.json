@@ -1,14 +1,14 @@
 {
   "name": "gesdi-gestionale-distaccamenti",
   "private": true,
-  "version": "2.0.0",
+  "version": "5.19.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "package:deploy": "node tools/package-deploy.mjs",
-    "test:api": "node server/tests/api.test.mjs",
+    "test:api": "bash server/tests/run-api-tests.sh",
     "test:e2e": "tsx tests/e2e-services.ts"
   },
   "dependencies": {
