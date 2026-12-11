@@ -126,6 +126,8 @@ export type TombolaExtractionMode = 'manual' | 'auto' | 'bag';
 
 export interface TombolaConfig {
     title?: string;
+    /** Visibile a tutti (menu Giochi, pagina principale e cassa). Spenta: la vedono solo gli amministratori. */
+    visible?: boolean;
     /** pending = vendite / attesa, active = estrazione in corso, completed = partita conclusa */
     status: 'pending' | 'active' | 'completed';
     salesOpen?: boolean;

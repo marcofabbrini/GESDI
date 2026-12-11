@@ -51,6 +51,17 @@ const TombolaSettings: React.FC<{ onOpenGame?: () => void }> = ({ onOpenGame }) 
                 <span className="px-2 py-1 rounded-full bg-slate-100 text-slate-700 font-bold">{tickets.length} cartelle · incasso €{collected.toFixed(2)} · montepremi €{config.jackpot.toFixed(2)}</span>
                 {onOpenGame && <button onClick={onOpenGame} className="ml-auto px-3 py-1 rounded-full bg-green-600 text-white font-bold">Apri la tombola →</button>}
             </div>
+            <div className={`flex items-center gap-3 p-3 rounded-lg border-2 ${config.visible ? 'border-green-500 bg-green-50' : 'border-amber-400 bg-amber-50'}`}>
+                <button type="button" role="switch" aria-checked={!!config.visible} disabled={saving}
+                    onClick={async () => { setSaving(true); try { await updateConfig({ visible: !config.visible }); } catch (e: any) { alert(e?.message || 'Operazione non riuscita.'); } finally { setSaving(false); } }}
+                    className={`relative w-14 h-8 rounded-full transition-colors shrink-0 ${config.visible ? 'bg-green-600' : 'bg-slate-300'}`}>
+                    <span className={`absolute top-1 w-6 h-6 rounded-full bg-white shadow transition-all ${config.visible ? 'left-7' : 'left-1'}`} />
+                </button>
+                <div>
+                    <p className="font-bold text-sm text-slate-800">{config.visible ? 'Tombola visibile a tutti' : 'Tombola nascosta'}</p>
+                    <p className="text-[11px] text-slate-500">{config.visible ? 'Compare nella pagina principale, nei Giochi e (con vendite aperte) in cassa.' : 'La vedono solo gli amministratori: puoi prepararla con calma e accenderla quando vuoi.'}</p>
+                </div>
+            </div>
             {locked && <p className="text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded p-2">La partita è iniziata: prezzi e premi sono bloccati fino alla prossima partita. La modalità di estrazione si può cambiare.</p>}
 
             {/* GENERALE E PREZZI */}

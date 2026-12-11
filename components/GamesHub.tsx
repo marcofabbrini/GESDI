@@ -11,11 +11,13 @@ interface GamesHubProps {
     onOpen3DViewer?: () => void; // Nuova prop
     onPlayLottery?: () => void;
     tombolaConfig?: TombolaConfig;
+    /** Gli amministratori vedono la tombola anche quando è nascosta. */
+    canManageTombola?: boolean;
     analottoConfig?: AnalottoConfig;
     lotteryConfig?: LotteryConfig;
 }
 
-const GamesHub: React.FC<GamesHubProps> = ({ onGoBack, onPlayTombola, onPlayAnalotto, onPlayDice, onOpen3DViewer, onPlayLottery, tombolaConfig, analottoConfig, lotteryConfig }) => {
+const GamesHub: React.FC<GamesHubProps> = ({ onGoBack, onPlayTombola, onPlayAnalotto, onPlayDice, onOpen3DViewer, onPlayLottery, tombolaConfig, analottoConfig, lotteryConfig, canManageTombola }) => {
     return (
         <div className="flex flex-col min-h-screen bg-slate-50">
             {onGoBack && (
@@ -41,6 +43,7 @@ const GamesHub: React.FC<GamesHubProps> = ({ onGoBack, onPlayTombola, onPlayAnal
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     
                     {/* CARD TOMBOLA DI NATALE */}
+                    {(tombolaConfig?.visible || canManageTombola) && (
                     <div onClick={onPlayTombola} className="relative rounded-3xl shadow-xl overflow-hidden cursor-pointer transform hover:scale-105 transition-all duration-300 group border-2 border-amber-400 h-64 flex flex-col items-center justify-center bg-gradient-to-br from-red-700 via-red-800 to-green-900 text-white">
                         <div className="absolute top-0 left-0 w-full h-2 bg-amber-400"></div>
                         <div className="absolute inset-0 opacity-20 text-2xl leading-[2.5rem] tracking-[1.5rem] overflow-hidden select-none pointer-events-none" aria-hidden>{'❄ '.repeat(60)}</div>
@@ -54,7 +57,9 @@ const GamesHub: React.FC<GamesHubProps> = ({ onGoBack, onPlayTombola, onPlayAnal
                         <div className="bg-amber-400 px-4 py-2 rounded-full text-red-900 font-black text-xs uppercase">
                             {tombolaConfig?.status === 'pending' && tombolaConfig?.salesOpen ? 'Cartelle al Bar' : 'Apri'}
                         </div>
+                        {!tombolaConfig?.visible && <div className="absolute top-4 right-4 bg-black/40 text-white text-[10px] font-black uppercase px-2 py-1 rounded-full">🙈 Nascosta</div>}
                     </div>
+                    )}
 
                     {/* CARD DADI (CHI PAGA) */}
                     <div onClick={onPlayDice} className="relative bg-white rounded-3xl shadow-xl overflow-hidden cursor-pointer transform hover:scale-105 transition-all duration-300 group border-2 border-blue-100 h-64 flex flex-col items-center justify-center">

@@ -61,7 +61,7 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
 
     // TOMBOLA DI NATALE: cartelle vendute come prodotti "virtuali" (senza scorte)
     const tombolaCapacity = useMemo(() => {
-        if (!tombolaConfig || tombolaConfig.status !== 'pending' || !tombolaConfig.salesOpen) return 0;
+        if (!tombolaConfig || !tombolaConfig.visible || tombolaConfig.status !== 'pending' || !tombolaConfig.salesOpen) return 0;
         const sold = tombolaTickets?.length || 0;
         const leftTotal = Math.max(0, (tombolaConfig.maxTickets || 0) - sold);
         const perPerson = tombolaConfig.maxTicketsPerPerson || 0;
@@ -71,7 +71,7 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
     }, [tombolaConfig, tombolaTickets, selectedStaffId]);
 
     const tombolaProducts: Product[] = useMemo(() => {
-        if (!tombolaConfig || tombolaConfig.status !== 'pending' || !tombolaConfig.salesOpen) return [];
+        if (!tombolaConfig || !tombolaConfig.visible || tombolaConfig.status !== 'pending' || !tombolaConfig.salesOpen) return [];
         const list: Product[] = [{
             id: TOMBOLA_SINGLE_ID, name: 'Cartella Tombola', price: tombolaConfig.ticketPriceSingle,
             stock: tombolaCapacity, category: 'Extra', icon: '🎄', isFavorite: true,

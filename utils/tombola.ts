@@ -37,6 +37,7 @@ export const DEFAULT_PRIZES: TombolaPrize[] = [
 
 export const DEFAULT_CONFIG: TombolaConfig = {
     title: 'Tombola di Natale',
+    visible: false,
     status: 'pending',
     salesOpen: false,
     maxTickets: 180,

@@ -36,7 +36,7 @@ export const TombolaService = {
         await db.runTransaction(async (t) => {
             const snap = await t.get(configRef());
             const cfg = normalizeConfig(snap.exists ? (snap.data() as TombolaConfig) : DEFAULT_CONFIG);
-            if (cfg.status !== 'pending' || !cfg.salesOpen) throw new Error('Le vendite delle cartelle sono chiuse.');
+            if (cfg.status !== 'pending' || !cfg.salesOpen || !cfg.visible) throw new Error('Le vendite delle cartelle sono chiuse.');
             const now = new Date().toISOString();
             const base = { playerId, playerName, purchaseTime: now, ...(orderId ? { orderId } : {}) };
             for (let s = 0; s < series; s++) {

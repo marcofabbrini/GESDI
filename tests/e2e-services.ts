@@ -118,7 +118,7 @@ await test('tombola: vendite chiuse -> la cassa non genera cartelle', async () =
     await assert.rejects(TombolaService.createTicketsForOrder({ orderId: 'o-x', playerId: 'u-std', playerName: 'Mario', singles: 1, series: 0 }), /chiuse/);
 });
 await test('tombola: cartelle comprate in cassa (singole + serie) collegate allo scontrino', async () => {
-    await TombolaService.updateConfig({ salesOpen: true, ticketPriceSingle: 1, ticketPriceBundle: 5 });
+    await TombolaService.updateConfig({ visible: true, salesOpen: true, ticketPriceSingle: 1, ticketPriceBundle: 5 });
     await waitFor(() => tConfig.salesOpen === true);
     await TombolaService.createTicketsForOrder({ orderId: 'o-1', playerId: 'u-std', playerName: 'Mario', singles: 2, series: 1 });
     await waitFor(() => tTickets.length === 8);

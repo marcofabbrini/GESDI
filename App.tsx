@@ -7,7 +7,7 @@ import TillSelection from './components/TillSelection';
 import TillView from './components/TillView';
 import ReportsView from './components/ReportsView';
 import AdminView from './components/AdminView';
-import TombolaView from './components/TombolaView';
+import TombolaView, { useCanManageTombola } from './components/TombolaView';
 import GamesHub from './components/GamesHub';
 import AnalottoView from './components/AnalottoView';
 import DiceGame from './components/DiceGame';
@@ -56,6 +56,7 @@ const AppContent: React.FC = () => {
     const {
         config: tombolaConfig, tickets: tombolaTickets, createTicketsForOrder, startGame: handleTombolaStartInternal,
     } = useTombola();
+    const canManageTombola = useCanManageTombola();
 
     const {
         config: lotteryConfig, tickets: lotteryTickets,
@@ -166,7 +167,7 @@ const AppContent: React.FC = () => {
                 return <TombolaView onGoBack={() => setView('games')} staff={staff} onStartGame={handleTombolaStart} onOpenSettings={() => setView('admin')} />;
             case 'analotto': return <AnalottoView onGoBack={() => setView('selection')} config={analottoConfig} bets={analottoBets} extractions={analottoExtractions} staff={staff} onPlaceBet={handlePlaceAnalottoBet} onRunExtraction={handleAnalottoExtraction} isSuperAdmin={isSuperAdmin} onTransferFunds={(amount) => handleTransferAnalottoFunds(amount)} onUpdateConfig={handleUpdateAnalottoConfig} onConfirmTicket={handleConfirmAnalottoTicket} />;
             case 'dice': return <DiceGame onGoBack={() => setView('selection')} staff={staff} shiftSettings={shiftSettings} attendanceRecords={attendanceRecords} />;
-            case 'games': return <GamesHub onGoBack={() => setView('selection')} onPlayTombola={() => setView('tombola')} onPlayAnalotto={() => setView('analotto')} onPlayDice={() => setView('dice')} onOpen3DViewer={() => setView('3d_viewer')} onPlayLottery={() => setView('lottery')} tombolaConfig={tombolaConfig} analottoConfig={analottoConfig} lotteryConfig={lotteryConfig} />;
+            case 'games': return <GamesHub onGoBack={() => setView('selection')} onPlayTombola={() => setView('tombola')} onPlayAnalotto={() => setView('analotto')} onPlayDice={() => setView('dice')} onOpen3DViewer={() => setView('3d_viewer')} onPlayLottery={() => setView('lottery')} tombolaConfig={tombolaConfig} analottoConfig={analottoConfig} lotteryConfig={lotteryConfig} canManageTombola={canManageTombola} />;
             case 'calendar': return <ShiftCalendar onGoBack={() => setView('selection')} tillColors={tillColors} shiftSettings={shiftSettings} />;
             case '3d_viewer': return <InteractiveModelViewer onGoBack={() => setView('games')} />;
             case 'attendance_view': return <AttendanceCalendar 
@@ -217,6 +218,7 @@ const AppContent: React.FC = () => {
                 onSelectReports={() => setView('reports')} 
                 onSelectAdmin={() => setView('admin')} 
                 onSelectGames={() => setView('games')} 
+                onSelectTombola={() => setView('tombola')} 
                 onSelectCalendar={() => setView('calendar')} 
                 onSelectAttendance={() => setView('attendance_view')} 
                 onSelectFleet={() => setView('vehicle_booking')}

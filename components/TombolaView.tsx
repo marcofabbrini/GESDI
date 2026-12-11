@@ -97,6 +97,12 @@ const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame,
     }, [finished, canManage, config?.status, config?.autoRunning, updateConfig]);
 
     if (!config) return <div className="flex items-center justify-center min-h-dvh">Caricamento Tombola...</div>;
+    if (!config.visible && !canManage) return (
+        <div className="flex flex-col items-center justify-center min-h-dvh gap-4 bg-[#14532d] text-white p-6 text-center">
+            <p className="text-lg font-bold">🎄 La tombola non è ancora disponibile.</p>
+            <button onClick={onGoBack} className="px-5 py-2 rounded-full bg-white/20 font-bold">← Indietro</button>
+        </div>
+    );
 
     const run = async (fn: () => Promise<unknown>) => {
         if (busy) return;
@@ -158,6 +164,15 @@ const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame,
             </header>
 
             <main className="relative z-10 flex-grow p-3 md:p-4 w-full max-w-7xl mx-auto space-y-4 pb-20">
+
+                {!config.visible && (
+                    canManage ? (
+                        <section className="bg-amber-100 border-2 border-amber-400 rounded-2xl p-3 flex flex-col sm:flex-row items-center gap-3">
+                            <p className="text-sm text-amber-900 flex-grow"><b>🙈 Tombola nascosta.</b> La vedono solo gli amministratori: non compare nei Giochi, nella pagina principale e in cassa.</p>
+                            <button disabled={busy} onClick={() => run(() => updateConfig({ visible: true }))} className="px-4 py-2 rounded-xl font-bold text-xs uppercase bg-green-600 border-b-4 border-green-800 text-white shrink-0">Rendi visibile a tutti</button>
+                        </section>
+                    ) : null
+                )}
 
                 {/* STATO */}
                 <section className="bg-white/95 rounded-2xl shadow-xl p-4 border-b-4 border-amber-400">
