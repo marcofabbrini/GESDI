@@ -3,6 +3,7 @@ import { StaffMember, TombolaTicket } from '../types';
 import { BackArrowIcon, SettingsIcon } from './Icons';
 import { useTombola } from '../contexts/TombolaContext';
 import { useBar } from '../contexts/BarContext';
+import TombolaRules, { rulesHiddenByUser } from './TombolaRules';
 import { allPrizesAssigned, PRIZE_HINTS, prizeValueLabel, ticketGrid, ticketRows, totalCollected } from '../utils/tombola';
 
 interface TombolaViewProps {
@@ -43,6 +44,7 @@ const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame,
     const [playerId, setPlayerId] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [now, setNow] = useState(Date.now());
+    const [showRules, setShowRules] = useState(() => !rulesHiddenByUser());
 
     const extracted = config?.extractedNumbers || [];
     const extractedSet = useMemo(() => new Set(extracted), [extracted]);
@@ -152,6 +154,7 @@ const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame,
                         🎄 {title}
                     </h1>
                     <div className="flex items-center gap-2">
+                        <button onClick={() => setShowRules(true)} title="Regole del gioco" aria-label="Regole del gioco" className="w-10 h-10 rounded-full bg-black/20 flex items-center justify-center text-lg font-black text-amber-200">?</button>
                         {canManage && onOpenSettings && (
                             <button onClick={onOpenSettings} title="Impostazioni (Pannello admin)" className="w-10 h-10 rounded-full bg-black/20 flex items-center justify-center"><SettingsIcon className="h-5 w-5" /></button>
                         )}
@@ -338,6 +341,7 @@ const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame,
                     )}
                 </section>
             </main>
+            {showRules && <TombolaRules config={config} onClose={() => setShowRules(false)} />}
         </div>
     );
 };
