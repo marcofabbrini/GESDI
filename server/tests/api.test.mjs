@@ -701,6 +701,19 @@ await test('sedi: tenant.public restituisce solo il nome (anche senza accesso)',
     assert.equal((await new Client().call('tenant.public', { tenant: "x' OR 1=1" })).name, null);
 });
 
+await test('credito bar: in cassa si può solo spendere, accrediti dal responsabile in su', async () => {
+    const u = new Client(); assert.equal((await u.login('Mario Rossi', 'mariopw')).status, 200);
+    const m = new Client(); await m.login('marco manager', 'mgrpw');
+    const a = new Client(); await a.login('anna', 'annapw');
+    const entry = (id, amount) => ({ op: 'set', c: 'bar_credits', id, data: { staffId: 'u-std', amount, reason: 'x', timestamp: '2026-12-27T10:00:00Z' } });
+    assert.equal((await u.commit([entry('c1', 5)])).status, 403);
+    assert.equal((await u.commit([entry('c2', -1)])).status, 200);
+    assert.equal((await u.commit([entry('c3', 'abc')])).status, 422);
+    assert.equal((await m.commit([entry('c4', 5)])).status, 200);
+    assert.equal((await m.commit([{ op: 'delete', c: 'bar_credits', id: 'c4' }])).status, 403);
+    assert.equal((await u.commit([{ op: 'update', c: 'bar_credits', id: 'c2', data: { amount: 100 } }])).status, 403);
+    assert.equal((await a.commit([{ op: 'delete', c: 'bar_credits', id: 'c4' }])).status, 200);
+});
 await test('tombola: configurazione ed estrazioni solo a chi la gestisce, cartelle create da tutti', async () => {
     const u = new Client(); assert.equal((await u.login('Mario Rossi', 'mariopw')).status, 200);
     const a = new Client(); await a.login('anna', 'annapw');

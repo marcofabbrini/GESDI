@@ -37,7 +37,8 @@ interface TillViewProps {
 const newOrderId = () => db.collection('orders').doc().id;
 
 const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttendance, products, allStaff, allOrders, onCompleteOrder, tillColors, onSaveAttendance, onPlaceAnalottoBet, tombolaConfig, tombolaTickets, onBuyTombolaTickets, lotteryConfig, lotteryTickets, onBuyLotteryTicket, attendanceRecords, generalSettings }) => {
-    const { getNow } = useBar();
+    const { getNow, creditBalance } = useBar();
+    const [useCredit, setUseCredit] = useState(true);
     const [currentOrder, setCurrentOrder] = useState<OrderItem[]>([]);
     const [activeTab, setActiveTab] = useState<'order' | 'history'>('order');
     useScrollTop(activeTab);
@@ -199,6 +200,10 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
     const otherProducts = useMemo(() => sortProductsBySales(displayProducts.filter(p => !p.isFavorite)), [displayProducts, productPopularity]);
 
     const cartTotal = useMemo(() => currentOrder.reduce((sum, item) => sum + item.product.price * item.quantity, 0), [currentOrder]);
+    // CREDITO BAR (es. premi della tombola): si scala dal totale dello scontrino.
+    const creditAvailable = selectedStaffId ? Math.max(0, creditBalance[selectedStaffId] || 0) : 0;
+    const creditToUse = useCredit ? Math.round(Math.min(creditAvailable, cartTotal) * 100) / 100 : 0;
+    const amountDue = Math.round((cartTotal - creditToUse) * 100) / 100;
     const cartItemCount = useMemo(() => currentOrder.reduce((sum, item) => sum + item.quantity, 0), [currentOrder]);
 
     const waterData = useMemo(() => {
@@ -276,7 +281,8 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
 
         const newOrder: Omit<Order, 'id'> = {
             items: currentOrder.map(item => ({ product: item.product, quantity: item.quantity })),
-            total: cartTotal,
+            total: amountDue,
+            ...(creditToUse > 0 ? { creditUsed: creditToUse } : {}),
             timestamp: getNow().toISOString(),
             staffId: selectedStaffId,
             staffName: selectedStaffMember?.name,
@@ -329,7 +335,7 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
             alert(`Errore nel completamento dell'ordine: ${msg}. Riprova.`);
             setIsCartOpen(true);
         }
-    }, [currentOrder, cartTotal, selectedStaffId, selectedStaffMember, till.id, onCompleteOrder, clearOrder, getNow, tombolaCapacity, onBuyTombolaTickets, onBuyLotteryTicket]);
+    }, [currentOrder, cartTotal, selectedStaffId, selectedStaffMember, till.id, onCompleteOrder, clearOrder, getNow, tombolaCapacity, onBuyTombolaTickets, onBuyLotteryTicket, amountDue, creditToUse]);
 
     const handleStaffSelection = (id: string) => {
         setIsAnimatingSelection(true);
@@ -398,6 +404,7 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
                                     )}
                                 </div>
                                 <span className="font-bold text-xs">{selectedStaffMember.name}</span>
+                                {creditAvailable > 0 && <span className="text-[10px] font-black text-emerald-800 bg-emerald-100 rounded-full px-2 py-0.5">💳 €{creditAvailable.toFixed(2)}</span>}
                             </button>
                         )}
                         <div className="flex items-center gap-2 bg-white/90 rounded-lg px-3 py-1 shadow-sm h-full border border-white/50">
@@ -447,6 +454,7 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
                                                             {!isCassa && staff.grade && <div className="absolute -top-1 -right-1 z-20"><GradeBadge grade={staff.grade} /></div>}
                                                         </div>
                                                         <span className="text-[10px] font-bold text-slate-600 group-hover:text-primary truncate w-full text-center">{staff.name.split(' ')[0]}</span>
+                                                        {(creditBalance[staff.id] || 0) > 0 && <span className="-mt-1 text-[9px] font-black text-emerald-700 bg-emerald-100 rounded-full px-1.5">💳 €{creditBalance[staff.id].toFixed(2)}</span>}
                                                     </button>
                                                 );
                                             })}
@@ -536,7 +544,7 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
                  <button onClick={() => setIsCartOpen(true)} className="w-full flex items-center justify-between p-3 bg-white active:bg-slate-50">
                     <div className="flex flex-col items-start">
                         <span className="text-[10px] text-slate-500 font-bold uppercase">{cartItemCount} Articoli</span>
-                        <span className="text-xl font-black text-slate-800">€{cartTotal.toFixed(2)}</span>
+                        <span className="text-xl font-black text-slate-800">€{amountDue.toFixed(2)}{creditToUse > 0 && <span className="ml-1 text-xs font-bold text-emerald-600">💳 -€{creditToUse.toFixed(2)}</span>}</span>
                     </div>
                     <div className="px-4 py-2 rounded-xl font-bold text-white shadow-lg flex items-center gap-2 text-sm" style={{ backgroundColor: themeColor }}>
                         <span>Carrello</span>
@@ -552,13 +560,13 @@ const TillView: React.FC<TillViewProps> = ({ till, onGoBack, onRedirectToAttenda
                             <button onClick={() => setIsCartOpen(false)} className="p-2 bg-slate-100 rounded-full hover:bg-slate-200">✕</button>
                         </div>
                         <div className="flex-grow overflow-y-auto">
-                             <OrderSummary orderItems={currentOrder} onUpdateQuantity={updateQuantity} onClear={clearOrder} onComplete={completeOrder} selectedStaff={selectedStaffMember} />
+                             <OrderSummary orderItems={currentOrder} onUpdateQuantity={updateQuantity} onClear={clearOrder} onComplete={completeOrder} selectedStaff={selectedStaffMember} creditAvailable={creditAvailable} creditUsed={creditToUse} useCredit={useCredit} onToggleCredit={() => setUseCredit(v => !v)} />
                         </div>
                     </div>
                 </div>
             )}
             <aside className="hidden md:flex sticky top-0 h-screen w-80 bg-white/95 backdrop-blur shadow-xl border-l border-slate-200 z-40 flex-col">
-                <OrderSummary orderItems={currentOrder} onUpdateQuantity={updateQuantity} onClear={clearOrder} onComplete={completeOrder} selectedStaff={selectedStaffMember} />
+                <OrderSummary orderItems={currentOrder} onUpdateQuantity={updateQuantity} onClear={clearOrder} onComplete={completeOrder} selectedStaff={selectedStaffMember} creditAvailable={creditAvailable} creditUsed={creditToUse} useCredit={useCredit} onToggleCredit={() => setUseCredit(v => !v)} />
             </aside>
         </div>
     );

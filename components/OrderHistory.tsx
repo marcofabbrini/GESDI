@@ -220,7 +220,7 @@ const OrderHistory: React.FC<OrderHistoryProps> = ({ orders, staff, attendanceRe
                                     <li key={order.id} className="flex flex-col text-xs text-slate-500 pb-1">
                                         <div className="flex justify-between w-full">
                                             <span>{new Date(order.timestamp).toLocaleDateString()}</span>
-                                            <span>€{order.total.toFixed(2)}</span>
+                                            <span>€{order.total.toFixed(2)}{(order.creditUsed || 0) > 0 && <span className="ml-1 text-emerald-600 font-bold">(💳 €{order.creditUsed!.toFixed(2)} credito)</span>}</span>
                                         </div>
                                         <div className="text-[10px] italic opacity-70">
                                             {order.items.map(i => `${i.quantity} ${i.product.name}`).join(', ')}
@@ -297,6 +297,7 @@ const OrderHistory: React.FC<OrderHistoryProps> = ({ orders, staff, attendanceRe
                                                     </td>
                                                     <td className="py-1 align-top text-right font-mono font-medium">
                                                         €{order.total.toFixed(2)}
+                                                        {(order.creditUsed || 0) > 0 && <span className="block text-[10px] text-emerald-600 font-bold">💳 €{order.creditUsed!.toFixed(2)} credito</span>}
                                                     </td>
                                                 </tr>
                                             ))}

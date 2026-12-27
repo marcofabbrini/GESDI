@@ -59,7 +59,7 @@ const TombolaRules: React.FC<{ config: TombolaConfig; onClose: () => void }> = (
                     <Section icon="💰" title="Il montepremi">
                         <p>Il <b>{pct}%</b> di quanto incassato con le cartelle va nel montepremi{pct < 100 && <>; il restante <b>{100 - pct}%</b> resta alla cassa del bar</>}. Il montepremi cresce a ogni cartella venduta e lo vedi sempre in alto a destra.</p>
                         <p>I premi in percentuale si calcolano sul montepremi finale. Se più cartelle vincono lo stesso premio <b>con lo stesso numero</b>, il premio in denaro si divide in parti uguali.</p>
-                        <p>I premi vengono consegnati da chi gestisce la tombola alla fine della partita.</p>
+                        <p>I premi in denaro vengono di norma <b>accreditati come credito al bar</b> a nome del vincitore: quando compri qualcosa in cassa il credito si scala in automatico dallo scontrino (lo vedi accanto al tuo nome e nel riepilogo), finché non si esaurisce. In alternativa chi gestisce la tombola può pagarli in contanti.</p>
                     </Section>
 
                     <Section icon="🏆" title="I premi">

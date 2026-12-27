@@ -44,6 +44,7 @@ const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame,
     const [playerId, setPlayerId] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [now, setNow] = useState(Date.now());
+    const [payingId, setPayingId] = useState<string | null>(null);
     const [showRules, setShowRules] = useState(() => !rulesHiddenByUser());
 
     const extracted = config?.extractedNumbers || [];
@@ -125,11 +126,15 @@ const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame,
         if (!canManage || config.status !== 'active' || mode !== 'bag' || extractedSet.has(n)) return;
         if (window.confirm(`Confermi l'uscita del numero ${n}?`)) run(() => extract(n));
     };
-    const handlePay = (r: typeof results[number]) => run(async () => {
+    const handlePay = (r: typeof results[number], method: 'credit' | 'cash' | 'item') => run(async () => {
         const names = r.winners.map(w => w.playerName);
-        const what = r.prize.mode === 'item' ? (r.prize.item || 'premio in natura') : `€${r.amount.toFixed(2)} dalla cassa bar`;
+        const each = r.winners.length > 1 ? ` (€${r.share.toFixed(2)} a testa)` : '';
+        const what = method === 'item' ? (r.prize.item || 'premio in natura')
+            : method === 'credit' ? `€${r.amount.toFixed(2)} come CREDITO BAR${each}, da spendere in cassa`
+            : `€${r.amount.toFixed(2)} in CONTANTI dalla cassa bar`;
         if (!window.confirm(`${r.label}: consegnare ${what} a ${names.join(', ')}?`)) return;
-        await payPrize(r.prize.id, r.prize.mode === 'item' ? 0 : r.amount, names, title);
+        await payPrize({ prizeId: r.prize.id, method, amount: method === 'item' ? 0 : r.amount, share: r.share, winners: r.winners, title });
+        setPayingId(null);
     });
     const handleNewGame = () => run(async () => {
         if (!window.confirm('Chiudere questa partita e prepararne una nuova? Cartelle e numeri verranno azzerati (prezzi e premi restano).')) return;
@@ -297,9 +302,21 @@ const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame,
                                                     {r.winners.length > 1 && r.prize.mode !== 'item' && <span className="text-stone-500"> · €{r.share.toFixed(2)} a testa</span>}
                                                 </span>
                                                 {paid ? (
-                                                    <span className="ml-auto text-[10px] font-black uppercase text-green-700 bg-green-100 px-2 py-0.5 rounded">Consegnato</span>
+                                                    <span className="ml-auto text-[10px] font-black uppercase text-green-700 bg-green-100 px-2 py-0.5 rounded">
+                                                        {config.prizePayments?.[r.prize.id] === 'credit' ? '💳 Accreditato al bar' : config.prizePayments?.[r.prize.id] === 'cash' ? '💶 Pagato in contanti' : 'Consegnato'}
+                                                    </span>
                                                 ) : canManage && (
-                                                    <button disabled={busy} onClick={() => handlePay(r)} className="ml-auto text-[10px] font-black uppercase bg-amber-400 text-amber-950 px-2 py-1 rounded border-b-2 border-amber-600">Consegna premio</button>
+                                                    r.prize.mode === 'item' ? (
+                                                        <button disabled={busy} onClick={() => handlePay(r, 'item')} className="ml-auto text-[10px] font-black uppercase bg-amber-400 text-amber-950 px-2 py-1 rounded border-b-2 border-amber-600">Consegna premio</button>
+                                                    ) : payingId === r.prize.id ? (
+                                                        <span className="ml-auto flex gap-1">
+                                                            <button disabled={busy} onClick={() => handlePay(r, 'credit')} className="text-[10px] font-black uppercase bg-emerald-600 text-white px-2 py-1 rounded border-b-2 border-emerald-800">💳 Credito bar</button>
+                                                            <button disabled={busy} onClick={() => handlePay(r, 'cash')} className="text-[10px] font-black uppercase bg-stone-200 text-stone-700 px-2 py-1 rounded border-b-2 border-stone-400">💶 Contanti</button>
+                                                            <button onClick={() => setPayingId(null)} className="text-[10px] px-1 text-stone-400">✕</button>
+                                                        </span>
+                                                    ) : (
+                                                        <button disabled={busy} onClick={() => setPayingId(r.prize.id)} className="ml-auto text-[10px] font-black uppercase bg-amber-400 text-amber-950 px-2 py-1 rounded border-b-2 border-amber-600">Consegna premio</button>
+                                                    )
                                                 )}
                                             </div>
                                         ) : (

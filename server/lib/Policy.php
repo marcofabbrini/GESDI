@@ -123,6 +123,24 @@ final class Policy
                 self::assertUniqueStaff($id, $existing, $new);
                 return;
 
+            case 'bar_credits':
+                // Credito bar: chi usa la cassa può solo SPENDERE credito (movimento negativo);
+                // accrediti e storni dal livello 2, modifiche e cancellazioni dal livello 3.
+                if ($existing === null && $new !== null) {
+                    $amount = isset($new->amount) && is_numeric($new->amount) ? (float) $new->amount : null;
+                    if ($amount === null) {
+                        throw new ApiException(422, 'bad-credit', 'Importo del credito non valido.');
+                    }
+                    if ($amount > 0 && $myLevel < 2) {
+                        self::deny('Solo un responsabile può accreditare credito.');
+                    }
+                    return;
+                }
+                if ($myLevel < 3) {
+                    self::deny('Permessi insufficienti per modificare il credito.');
+                }
+                return;
+
             default:
                 self::authorizeByTable($c, $myLevel, $existing, $new);
                 return;

@@ -8,9 +8,14 @@ interface OrderSummaryProps {
     onClear: () => void;
     onComplete: () => void;
     selectedStaff: StaffMember | undefined;
+    /** Credito bar disponibile per la persona selezionata e quanto se ne usa in questo scontrino. */
+    creditAvailable?: number;
+    creditUsed?: number;
+    useCredit?: boolean;
+    onToggleCredit?: () => void;
 }
 
-const OrderSummary: React.FC<OrderSummaryProps> = ({ orderItems, onUpdateQuantity, onClear, onComplete, selectedStaff }) => {
+const OrderSummary: React.FC<OrderSummaryProps> = ({ orderItems, onUpdateQuantity, onClear, onComplete, selectedStaff, creditAvailable = 0, creditUsed = 0, useCredit = true, onToggleCredit }) => {
     const total = orderItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
 
     const isCompletable = orderItems.length > 0 && !!selectedStaff;
@@ -73,9 +78,30 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({ orderItems, onUpdateQuantit
             </div>
 
             <div className="p-6 bg-white border-t border-slate-100 mt-auto">
+                {creditAvailable > 0 && (
+                    <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-emerald-800">💳 Credito bar di {selectedStaff?.name?.split(' ')[0] || 'questa persona'}: €{creditAvailable.toFixed(2)}</span>
+                            {onToggleCredit && (
+                                <label className="flex items-center gap-1 text-[11px] font-bold text-emerald-700 cursor-pointer">
+                                    <input type="checkbox" checked={useCredit} onChange={onToggleCredit} /> Usa
+                                </label>
+                            )}
+                        </div>
+                        {creditUsed > 0 && (
+                            <p className="text-[11px] text-emerald-700 mt-1">Dopo questo acquisto restano €{(creditAvailable - creditUsed).toFixed(2)}</p>
+                        )}
+                    </div>
+                )}
+                {creditUsed > 0 && (
+                    <div className="space-y-1 mb-2 text-sm">
+                        <div className="flex justify-between text-slate-500"><span>Totale</span><span>€{total.toFixed(2)}</span></div>
+                        <div className="flex justify-between text-emerald-700 font-bold"><span>Pagato con credito</span><span>-€{creditUsed.toFixed(2)}</span></div>
+                    </div>
+                )}
                 <div className="flex justify-between items-end mb-6">
-                    <span className="text-slate-500 font-medium">Totale</span>
-                    <span className="text-3xl font-black text-slate-800 tracking-tight">€{total.toFixed(2)}</span>
+                    <span className="text-slate-500 font-medium">{creditUsed > 0 ? 'Da pagare' : 'Totale'}</span>
+                    <span className="text-3xl font-black text-slate-800 tracking-tight">€{Math.max(0, total - creditUsed).toFixed(2)}</span>
                 </div>
                 <div className="grid grid-cols-4 gap-3">
                     <button

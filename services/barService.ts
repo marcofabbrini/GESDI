@@ -122,6 +122,14 @@ export const BarService = {
             });
         }
 
+        // Credito bar usato: movimento negativo nello stesso salvataggio dello scontrino.
+        if (o.creditUsed && o.creditUsed > 0) {
+            batch.set(db.collection('bar_credits').doc(`uso_${orderRef.id}`), {
+                staffId: o.staffId, staffName: o.staffName || '', amount: -Math.round(o.creditUsed * 100) / 100,
+                reason: 'Usato al bar', source: 'acquisto', orderId: orderRef.id, timestamp: o.timestamp || new Date().toISOString(),
+            });
+        }
+
         await batch.commit();
         return orderRef.id;
     },
