@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { TombolaConfig, TombolaExtractionMode, TombolaPrize } from '../types';
 import { useTombola } from '../contexts/TombolaContext';
+import { useBar } from '../contexts/BarContext';
 import { normalizeConfig, percentSum, PRIZE_HINTS, PRIZE_LABELS, prizeValueLabel, totalCollected } from '../utils/tombola';
 
 /** Pannello admin › Tombola di Natale: prezzi, premi e modalità di estrazione. */
 const TombolaSettings: React.FC<{ onOpenGame?: () => void }> = ({ onOpenGame }) => {
     const { config, tickets, updateConfig } = useTombola();
+    const { barCredits, creditBalance, staff } = useBar();
+    const creditRows = Object.entries(creditBalance).filter(([, v]) => Math.abs(v) >= 0.005).map(([id, v]) => ({ id, v, name: staff.find(s => s.id === id)?.name || barCredits.find(e => e.staffId === id)?.staffName || id })).sort((a, b) => b.v - a.v);
     const [draft, setDraft] = useState<TombolaConfig | null>(null);
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
@@ -168,6 +171,29 @@ const TombolaSettings: React.FC<{ onOpenGame?: () => void }> = ({ onOpenGame }) 
                     <div className="mt-3 max-w-xs">
                         <label className={label}>Secondi tra un numero e l'altro</label>
                         <input type="number" min="3" max="600" className={field} value={draft.autoIntervalSec || 20} onChange={e => set('autoIntervalSec', Math.max(3, Math.round(num(e.target.value))))} />
+                    </div>
+                )}
+            </div>
+
+            {/* CREDITI BAR */}
+            <div>
+                <h4 className="text-xs font-black text-slate-700 uppercase mb-1">💳 Crediti bar dei vincitori</h4>
+                <p className="text-[11px] text-slate-400 mb-3">I premi consegnati come "Credito bar" si scalano dagli acquisti in cassa. Qui il saldo di ognuno.</p>
+                {creditRows.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">Nessun credito attivo.</p>
+                ) : (
+                    <div className="bg-white rounded-lg border border-slate-200 divide-y divide-slate-100">
+                        {creditRows.map(r => {
+                            const moves = barCredits.filter(e => e.staffId === r.id);
+                            const given = moves.filter(e => e.amount > 0).reduce((s, e) => s + e.amount, 0);
+                            return (
+                                <div key={r.id} className="flex items-center justify-between px-3 py-2 text-sm">
+                                    <span className="font-bold text-slate-700">{r.name}</span>
+                                    <span className="text-[11px] text-slate-400 mx-2 flex-grow text-right">accreditati €{given.toFixed(2)} · usati €{(given - r.v).toFixed(2)}</span>
+                                    <span className={`font-black ${r.v > 0 ? 'text-emerald-700' : 'text-red-600'}`}>€{r.v.toFixed(2)}</span>
+                                </div>
+                            );
+                        })}
                     </div>
                 )}
             </div>

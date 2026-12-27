@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { configureApi, AuthApi, db, __stopSync } from '../lib/db';
 import { BarService } from '../services/barService';
 import { TombolaService } from '../services/tombolaService';
+import { CreditService, creditBalances } from '../services/creditService';
 import { AnalottoService } from '../services/analottoService';
 import { ReminderService } from '../services/reminderService';
 import { InterventionService } from '../services/interventionService';
@@ -143,11 +144,29 @@ await test('tombola: avvio, estrazione casuale e scelta (sacchetto), annulla ult
     await TombolaService.undoLast();
     await waitFor(() => tConfig.extractedNumbers.length === 10);
 });
-await test('tombola: pagamento premio -> uscita dalla cassa bar, una volta sola', async () => {
-    await TombolaService.payPrize('ambo', 1.2, ['Mario'], 'Tombola');
-    await waitFor(() => tConfig.paidPrizes.includes('ambo'));
+await test('tombola: premio in contanti -> uscita dalla cassa bar, una volta sola', async () => {
+    const w = [{ ticketId: 't1', playerId: 'u-std', playerName: 'Mario' }];
+    await TombolaService.payPrize({ prizeId: 'ambo', method: 'cash', amount: 1.2, share: 1.2, winners: w, title: 'Tombola' });
+    await waitFor(() => tConfig.paidPrizes.includes('ambo') && tConfig.prizePayments.ambo === 'cash');
     await waitFor(() => cash.some(c => /Ambo: Mario/.test(c.reason) && c.type === 'withdrawal' && c.amount === 1.2));
-    await assert.rejects(TombolaService.payPrize('ambo', 1.2, ['Mario'], 'Tombola'), /già pagato/);
+    await assert.rejects(TombolaService.payPrize({ prizeId: 'ambo', method: 'credit', amount: 1.2, share: 1.2, winners: w, title: 'Tombola' }), /già consegnato/);
+});
+await test('tombola: premio come credito bar (pari merito) -> credito a ciascuno, nessuna uscita di cassa', async () => {
+    const before = cash.length;
+    let credits: any[] = [];
+    const u = CreditService.subscribe(c => { credits = c; });
+    const w = [{ ticketId: 't2', playerId: 'u-std', playerName: 'Mario' }, { ticketId: 't3', playerId: 'u-free', playerName: 'Libero' }];
+    await TombolaService.payPrize({ prizeId: 'terno', method: 'credit', amount: 3, share: 1.5, winners: w, title: 'Tombola' });
+    await waitFor(() => credits.length === 2);
+    assert.deepEqual(creditBalances(credits), { 'u-std': 1.5, 'u-free': 1.5 });
+    assert.equal(cash.length, before);
+    // acquisto al bar con il credito: scontrino al netto + movimento negativo
+    const id = await BarService.addOrder({ items: [], total: 0.5, creditUsed: 1, timestamp: new Date().toISOString(), staffId: 'u-std', staffName: 'Mario', tillId: 'TA' });
+    await waitFor(() => creditBalances(credits)['u-std'] === 0.5);
+    // scontrino annullato -> credito restituito
+    await CreditService.restoreForOrders([{ id: id as string, staffId: 'u-std', staffName: 'Mario', creditUsed: 1 }]);
+    await waitFor(() => creditBalances(credits)['u-std'] === 1.5);
+    u();
 });
 await test('tombola: nuova partita azzera cartelle e numeri, salva lo storico', async () => {
     await TombolaService.endGame();

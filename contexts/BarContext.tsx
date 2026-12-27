@@ -7,9 +7,10 @@ import {
     LaundryItemDef, LaundryEntry, LaundryShipment,
     Intervention, InterventionTypology, DutyOfficer,
     Reminder, CustomRole, AppNotification,
-    AttendanceStatus, UserRole, MonthlyClosure
+    AttendanceStatus, UserRole, MonthlyClosure, BarCreditEntry
 } from '../types';
 import { BarService } from '../services/barService';
+import { CreditService, creditBalances } from '../services/creditService';
 import { VehicleService } from '../services/vehicleService';
 import { OperationalVehicleService } from '../services/operationalVehicleService';
 import { InterventionService } from '../services/interventionService';
@@ -133,6 +134,10 @@ interface BarContextType {
     deleteCustomRole: (id: string) => Promise<void>;
     availableRoles: {id: string, label: string, level: number}[];
 
+    // Credito bar (es. premi della tombola)
+    barCredits: BarCreditEntry[];
+    creditBalance: Record<string, number>;
+
     // Auth & Utils
     activeBarUser: StaffMember | null;
     loginBarUser: (username: string, pass: string) => Promise<boolean>;
@@ -148,6 +153,7 @@ export const BarProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const [staff, setStaff] = useState<StaffMember[]>([]);
     const [orders, setOrders] = useState<Order[]>([]);
     const [cashMovements, setCashMovements] = useState<CashMovement[]>([]);
+    const [barCredits, setBarCredits] = useState<BarCreditEntry[]>([]);
     const [adminList, setAdminList] = useState<AdminUser[]>([]);
     const [tillColors, setTillColors] = useState<TillColors>({});
     const [seasonalityConfig, setSeasonalityConfig] = useState<SeasonalityConfig | undefined>(undefined);
@@ -173,6 +179,7 @@ export const BarProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const [now, setNow] = useState(new Date());
     const [activeBarUser, setActiveBarUser] = useState<StaffMember | null>(null);
     const [tenant, setTenant] = useState<TenantInfo | null>(null);
+    const creditBalance = React.useMemo(() => creditBalances(barCredits), [barCredits]);
     const moduleEnabled = (id: ModuleId) => (tenant?.config?.modules?.[id] ?? true) !== false;
 
     // --- SUBSCRIPTIONS ---
@@ -198,6 +205,7 @@ export const BarProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const unsubIntType = InterventionService.subscribeToTypologies(setInterventionTypologies);
         const unsubOff = InterventionService.subscribeToOfficers(setDutyOfficers);
         const unsubRem = ReminderService.subscribeToReminders(setReminders);
+        const unsubCredits = CreditService.subscribe(setBarCredits);
         const unsubRoles = BarService.subscribeToCustomRoles(setCustomRoles);
         const unsubClosures = BarService.subscribeToMonthlyClosures(setMonthlyClosures);
 
@@ -208,7 +216,7 @@ export const BarProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             unsubColors(); unsubSeas(); unsubShifts(); unsubGeneral(); unsubAtt();
             unsubVeh(); unsubBook(); unsubOpVeh(); unsubChecks();
             unsubLItems(); unsubLEntry(); unsubLShip();
-            unsubInt(); unsubIntType(); unsubOff(); unsubRem(); unsubRoles();
+            unsubInt(); unsubIntType(); unsubOff(); unsubRem(); unsubCredits(); unsubRoles();
             unsubClosures();
             clearInterval(timer);
         };
@@ -250,6 +258,8 @@ export const BarProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updateOrder = (o: Order) => BarService.updateOrder(o);
     const deleteOrders = async (ids: string[], user: string) => {
         for (const id of ids) await BarService.deleteOrder(id, user);
+        // Il credito bar usato negli scontrini annullati torna alla persona.
+        await CreditService.restoreForOrders(orders.filter(o => ids.includes(o.id) && !o.isDeleted)).catch(e => console.error('Credito non stornato', e));
     };
     const permanentDeleteOrder = (id: string) => BarService.permanentDeleteOrder(id);
 
@@ -398,7 +408,7 @@ export const BarProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     return (
         <BarContext.Provider value={{
-            products, staff, orders, cashMovements, adminList, tillColors, seasonalityConfig, shiftSettings, generalSettings, attendanceRecords,
+            products, staff, orders, cashMovements, barCredits, creditBalance, adminList, tillColors, seasonalityConfig, shiftSettings, generalSettings, attendanceRecords,
             vehicles, vehicleBookings, operationalVehicles, vehicleChecks,
             laundryItems, laundryEntries, laundryShipments,
             interventions, interventionTypologies, dutyOfficers, reminders, customRoles, monthlyClosures,

@@ -53,6 +53,8 @@ export interface Order {
     staffId: string;
     staffName?: string;
     tillId: string;
+    /** Parte dello scontrino pagata con il credito bar (il totale è già al netto). */
+    creditUsed?: number;
     isDeleted?: boolean;
     deletedBy?: string;
     deletedAt?: string;
@@ -111,6 +113,18 @@ export interface AttendanceRecord {
     substitutionNames?: Record<string, string>;
 }
 
+/** Movimento del credito bar di una persona: positivo = accredito (es. premio tombola), negativo = speso al bar. */
+export interface BarCreditEntry {
+    id: string;
+    staffId: string;
+    staffName: string;
+    amount: number;
+    reason: string;
+    timestamp: string;
+    source: 'tombola' | 'acquisto' | 'storno' | 'manuale';
+    orderId?: string;
+}
+
 export type TombolaPrizeId = 'ambo' | 'terno' | 'quaterna' | 'cinquina' | 'tombola' | 'tombolino';
 
 /** Premio: quota % del montepremi, importo fisso in euro oppure premio in natura. */
@@ -151,6 +165,8 @@ export interface TombolaConfig {
     gameStartTime?: string | null;
     /** Premi già pagati (id premio). */
     paidPrizes?: TombolaPrizeId[];
+    /** Come è stato consegnato ogni premio in denaro. */
+    prizePayments?: Partial<Record<TombolaPrizeId, 'credit' | 'cash' | 'item'>>;
     rules?: string;
 }
 

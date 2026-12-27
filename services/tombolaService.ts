@@ -135,20 +135,40 @@ export const TombolaService = {
         await configRef().set({ status: 'completed', autoRunning: false }, { merge: true });
     },
 
-    /** Registra il pagamento di un premio in denaro: uscita dalla cassa bar. */
-    payPrize: async (prizeId: TombolaPrizeId, amount: number, winners: string[], title: string) => {
+    /**
+     * Consegna di un premio.
+     * - credit: il valore va come CREDITO BAR a ciascun vincitore (quota a pari merito), da spendere in cassa;
+     * - cash: uscita in contanti dalla cassa bar;
+     * - item: premio in natura, si registra solo la consegna.
+     * Il premio risulta consegnato una sola volta, qualunque sia il modo.
+     */
+    payPrize: async (params: { prizeId: TombolaPrizeId; method: 'credit' | 'cash' | 'item'; amount: number; share: number; winners: { ticketId: string; playerId: string; playerName: string }[]; title: string }) => {
+        const { prizeId, method, amount, share, winners, title } = params;
         await db.runTransaction(async (t) => {
             const snap = await t.get(configRef());
             const cfg = normalizeConfig(snap.data() as TombolaConfig);
-            if (cfg.paidPrizes!.includes(prizeId)) throw new Error('Premio già pagato.');
-            if (amount > 0) {
+            if (cfg.paidPrizes!.includes(prizeId)) throw new Error('Premio già consegnato.');
+            const now = new Date().toISOString();
+            const label = `${title} – ${PRIZE_LABELS[prizeId]}`;
+            if (method === 'cash' && amount > 0) {
                 t.set(db.collection('cash_movements').doc(), {
                     amount: Math.round(amount * 100) / 100,
-                    reason: `${title} – ${PRIZE_LABELS[prizeId]}: ${winners.join(', ')}`,
-                    timestamp: new Date().toISOString(), type: 'withdrawal', category: 'bar',
+                    reason: `${label}: ${winners.map(w => w.playerName).join(', ')}`,
+                    timestamp: now, type: 'withdrawal', category: 'bar',
                 });
             }
-            t.update(configRef(), { paidPrizes: [...cfg.paidPrizes!, prizeId] });
+            if (method === 'credit' && share > 0) {
+                for (const w of winners) {
+                    t.set(db.collection('bar_credits').doc(`tombola_${prizeId}_${w.ticketId}`), {
+                        staffId: w.playerId, staffName: w.playerName, amount: Math.round(share * 100) / 100,
+                        reason: label, source: 'tombola', timestamp: now,
+                    });
+                }
+            }
+            t.update(configRef(), {
+                paidPrizes: [...cfg.paidPrizes!, prizeId],
+                prizePayments: { ...(cfg.prizePayments || {}), [prizeId]: method },
+            });
         });
     },
 

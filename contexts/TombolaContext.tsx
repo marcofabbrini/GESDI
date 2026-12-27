@@ -1,6 +1,6 @@
 
 import React, { createContext, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
-import { TombolaConfig, TombolaPrizeId, TombolaTicket } from '../types';
+import { TombolaConfig, TombolaTicket } from '../types';
 import { TombolaService } from '../services/tombolaService';
 import { computeResults, jackpotOf, PrizeResult } from '../utils/tombola';
 
@@ -17,7 +17,7 @@ interface TombolaContextType {
     extract: (chosen?: number, minIntervalMs?: number) => Promise<void>;
     undoLast: () => Promise<void>;
     updateConfig: (cfg: Partial<TombolaConfig>) => Promise<void>;
-    payPrize: (prizeId: TombolaPrizeId, amount: number, winners: string[], title: string) => Promise<void>;
+    payPrize: typeof TombolaService.payPrize;
     newGame: (summary: Record<string, unknown>) => Promise<void>;
 }
 
