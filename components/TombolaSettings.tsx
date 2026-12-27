@@ -1,12 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { TombolaConfig, TombolaExtractionMode, TombolaPrize } from '../types';
+import React, { useEffect, useMemo, useState } from 'react';
+import { TombolaService } from '../services/tombolaService';
+import { TombolaConfig, TombolaExtractionMode, TombolaPrize, TombolaPrizeId } from '../types';
 import { useTombola } from '../contexts/TombolaContext';
 import { useBar } from '../contexts/BarContext';
 import { normalizeConfig, percentSum, PRIZE_HINTS, PRIZE_LABELS, prizeValueLabel, totalCollected } from '../utils/tombola';
 
 /** Pannello admin › Tombola di Natale: prezzi, premi e modalità di estrazione. */
 const TombolaSettings: React.FC<{ onOpenGame?: () => void }> = ({ onOpenGame }) => {
-    const { config, tickets, updateConfig } = useTombola();
+    const { config, tickets, updateConfig, convertPrizeToCredit } = useTombola();
+    const [archive, setArchive] = useState<any[]>([]);
+    useEffect(() => TombolaService.subscribeToArchive(setArchive), []);
     const { barCredits, creditBalance, staff } = useBar();
     const creditRows = Object.entries(creditBalance).filter(([, v]) => Math.abs(v) >= 0.005).map(([id, v]) => ({ id, v, name: staff.find(s => s.id === id)?.name || barCredits.find(e => e.staffId === id)?.staffName || id })).sort((a, b) => b.v - a.v);
     const [draft, setDraft] = useState<TombolaConfig | null>(null);
@@ -198,11 +201,80 @@ const TombolaSettings: React.FC<{ onOpenGame?: () => void }> = ({ onOpenGame }) 
                 )}
             </div>
 
+            {/* PARTITE PRECEDENTI: premi già consegnati da convertire in credito */}
+            {archive.length > 0 && (
+                <ArchivePrizes archive={archive} staff={staff} onConvert={convertPrizeToCredit} />
+            )}
+
             <div className="flex items-center gap-3">
                 <button onClick={save} disabled={saving} className="bg-green-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-green-700 shadow-sm">
                     {saving ? 'Salvataggio…' : 'Salva impostazioni tombola'}
                 </button>
                 {saved && <span className="text-xs font-bold text-green-700">Salvato ✓</span>}
+            </div>
+        </div>
+    );
+};
+
+const LABEL_TO_ID = Object.fromEntries(Object.entries(PRIZE_LABELS).map(([id, l]) => [l, id])) as Record<string, TombolaPrizeId>;
+
+/** Premi delle partite archiviate con "Prepara nuova partita": si possono convertire in credito bar. */
+const ArchivePrizes: React.FC<{ archive: any[]; staff: { id: string; name: string }[]; onConvert: typeof TombolaService.convertPrizeToCredit }> = ({ archive, staff, onConvert }) => {
+    const [busy, setBusy] = useState(false);
+    const games = useMemo(() => [...archive].sort((a, b) => String(b.archivedAt).localeCompare(String(a.archivedAt))), [archive]);
+
+    const convert = async (game: any, w: any, prizeId: TombolaPrizeId, credits: { key: string; staffId: string; staffName: string; amount: number }[]) => {
+        const names: string[] = w.winners || [];
+        if (!window.confirm(`${w.prize} (${game.title}): convertire €${Number(w.amount).toFixed(2)} in CREDITO BAR per ${names.join(', ')}?\n\nL'uscita in contanti registrata alla consegna verrà annullata (il denaro resta in cassa). Fallo solo se i contanti NON sono stati dati davvero.`)) return;
+        setBusy(true);
+        try {
+            const res = await onConvert({ gameId: game.id, prizeId, title: game.title, credits, cashReason: `${game.title} – ${w.prize}: ${names.join(', ')}` });
+            alert(res.cashReversed ? 'Premio convertito in credito bar. Uscita di cassa annullata.' : 'Premio convertito in credito bar. Non ho trovato un\'uscita di cassa da annullare.');
+        } catch (e: any) { alert(e?.message || 'Operazione non riuscita.'); }
+        finally { setBusy(false); }
+    };
+
+    return (
+        <div>
+            <h4 className="text-xs font-black text-slate-700 uppercase mb-1">📜 Partite precedenti</h4>
+            <p className="text-[11px] text-slate-400 mb-3">Premi delle partite già chiuse. Quelli consegnati in contanti si possono convertire in credito bar.</p>
+            <div className="space-y-3">
+                {games.map(g => (
+                    <div key={g.id} className="bg-white rounded-lg border border-slate-200 p-3">
+                        <p className="text-sm font-bold text-slate-800">{g.title} <span className="text-[11px] font-normal text-slate-400">· chiusa il {g.archivedAt ? new Date(g.archivedAt).toLocaleDateString('it-IT') : '—'} · {g.tickets} cartelle</span></p>
+                        <div className="mt-2 divide-y divide-slate-100">
+                            {(g.winners || []).filter((w: any) => (w.winners || []).length > 0).map((w: any) => {
+                                const prizeId: TombolaPrizeId | undefined = w.prizeId || LABEL_TO_ID[w.prize];
+                                const isItem = w.mode === 'item' || !(Number(w.amount) > 0);
+                                const credited = prizeId && ((g.creditedPrizes || []).includes(prizeId) || g.prizePayments?.[prizeId] === 'credit');
+                                const n = (w.winners || []).length;
+                                const share = Math.round((Number(w.share) || Number(w.amount) / n) * 100) / 100;
+                                const details: { playerId?: string; playerName: string }[] = w.winnerDetails || (w.winners || []).map((name: string) => ({ playerName: name }));
+                                const credits = details.map((d, i) => {
+                                    const st = d.playerId ? staff.find(s => s.id === d.playerId) : staff.find(s => s.name.trim().toLowerCase() === d.playerName.trim().toLowerCase());
+                                    return st ? { key: `tombola_${g.id}_${prizeId}_${i}`, staffId: st.id, staffName: st.name, amount: share } : null;
+                                });
+                                const missing = details.filter((_, i) => !credits[i]).map(d => d.playerName);
+                                return (
+                                    <div key={w.prize} className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
+                                        <span className="font-black uppercase text-[10px] bg-green-700 text-white px-1.5 py-0.5 rounded">{w.prize}</span>
+                                        <span className="text-slate-700">{(w.winners || []).join(', ')}</span>
+                                        <span className="text-slate-400">{isItem ? 'premio in natura' : `€${Number(w.amount).toFixed(2)}${n > 1 ? ` (€${share.toFixed(2)} a testa)` : ''}`}</span>
+                                        <span className="ml-auto">
+                                            {isItem || !prizeId ? null : credited ? (
+                                                <span className="text-[10px] font-black uppercase text-green-700 bg-green-100 px-2 py-0.5 rounded">💳 Accreditato al bar</span>
+                                            ) : missing.length > 0 ? (
+                                                <span className="text-[10px] text-red-600">Non trovo in Staff: {missing.join(', ')}</span>
+                                            ) : (
+                                                <button disabled={busy} onClick={() => convert(g, w, prizeId, credits as any)} className="text-[10px] font-black uppercase bg-emerald-600 text-white px-2 py-0.5 rounded border-b-2 border-emerald-800">→ 💳 Converti in credito</button>
+                                            )}
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                ))}
             </div>
         </div>
     );

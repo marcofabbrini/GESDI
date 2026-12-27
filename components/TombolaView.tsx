@@ -37,7 +37,7 @@ const Snow: React.FC = () => (
 );
 
 const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame, onOpenSettings }) => {
-    const { config, tickets, results, extract, undoLast, endGame, updateConfig, payPrize, newGame, refundTicket } = useTombola();
+    const { config, tickets, results, extract, undoLast, endGame, updateConfig, payPrize, newGame, refundTicket, convertPrizeToCredit } = useTombola();
     const { activeBarUser } = useBar();
     const canManage = useCanManageTombola();
 
@@ -136,11 +136,28 @@ const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame,
         await payPrize({ prizeId: r.prize.id, method, amount: method === 'item' ? 0 : r.amount, share: r.share, winners: r.winners, title });
         setPayingId(null);
     });
+    /** Premio già consegnato in contanti (o prima che esistesse il credito): lo converte in credito bar. */
+    const handleConvert = (r: typeof results[number]) => run(async () => {
+        const names = r.winners.map(w => w.playerName);
+        const each = r.winners.length > 1 ? ` (€${r.share.toFixed(2)} a testa)` : '';
+        if (!window.confirm(`${r.label}: convertire il premio di €${r.amount.toFixed(2)} in CREDITO BAR per ${names.join(', ')}${each}?\n\nL'uscita in contanti registrata alla consegna verrà annullata (il denaro resta in cassa). Fallo solo se i contanti NON sono stati dati davvero.`)) return;
+        const res = await convertPrizeToCredit({
+            gameId: 'config', prizeId: r.prize.id, title,
+            credits: r.winners.map(w => ({ key: `tombola_${r.prize.id}_${w.ticketId}`, staffId: w.playerId, staffName: w.playerName, amount: r.share })),
+            cashReason: `${title} – ${r.label}: ${names.join(', ')}`,
+        });
+        alert(res.cashReversed ? 'Premio convertito in credito bar. Uscita di cassa annullata.' : 'Premio convertito in credito bar. Non ho trovato un\'uscita di cassa da annullare.');
+    });
     const handleNewGame = () => run(async () => {
         if (!window.confirm('Chiudere questa partita e prepararne una nuova? Cartelle e numeri verranno azzerati (prezzi e premi restano).')) return;
         await newGame({
             title, tickets: sold, collected, jackpot: config.jackpot, extracted,
-            winners: results.map(r => ({ prize: r.label, amount: r.amount, winners: r.winners.map(w => w.playerName) })),
+            winners: results.map(r => ({
+                prize: r.label, prizeId: r.prize.id, mode: r.prize.mode, amount: r.amount, share: r.share,
+                winners: r.winners.map(w => w.playerName),
+                winnerDetails: r.winners.map(w => ({ ticketId: w.ticketId, playerId: w.playerId, playerName: w.playerName })),
+            })),
+            paidPrizes: config.paidPrizes || [], prizePayments: config.prizePayments || {},
         });
     });
 
@@ -302,8 +319,13 @@ const TombolaView: React.FC<TombolaViewProps> = ({ onGoBack, staff, onStartGame,
                                                     {r.winners.length > 1 && r.prize.mode !== 'item' && <span className="text-stone-500"> · €{r.share.toFixed(2)} a testa</span>}
                                                 </span>
                                                 {paid ? (
-                                                    <span className="ml-auto text-[10px] font-black uppercase text-green-700 bg-green-100 px-2 py-0.5 rounded">
-                                                        {config.prizePayments?.[r.prize.id] === 'credit' ? '💳 Accreditato al bar' : config.prizePayments?.[r.prize.id] === 'cash' ? '💶 Pagato in contanti' : 'Consegnato'}
+                                                    <span className="ml-auto flex items-center gap-1">
+                                                        <span className="text-[10px] font-black uppercase text-green-700 bg-green-100 px-2 py-0.5 rounded">
+                                                            {config.prizePayments?.[r.prize.id] === 'credit' ? '💳 Accreditato al bar' : config.prizePayments?.[r.prize.id] === 'cash' ? '💶 Pagato in contanti' : 'Consegnato'}
+                                                        </span>
+                                                        {canManage && r.prize.mode !== 'item' && r.amount > 0 && config.prizePayments?.[r.prize.id] !== 'credit' && config.prizePayments?.[r.prize.id] !== 'item' && (
+                                                            <button disabled={busy} onClick={() => handleConvert(r)} className="text-[10px] font-black uppercase bg-emerald-600 text-white px-2 py-0.5 rounded border-b-2 border-emerald-800">→ 💳 Converti in credito</button>
+                                                        )}
                                                     </span>
                                                 ) : canManage && (
                                                     r.prize.mode === 'item' ? (
