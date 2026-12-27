@@ -168,6 +168,30 @@ await test('tombola: premio come credito bar (pari merito) -> credito a ciascuno
     await waitFor(() => creditBalances(credits)['u-std'] === 1.5);
     u();
 });
+await test('tombola: premio già pagato in contanti convertito in credito (uscita annullata, una volta sola)', async () => {
+    let credits: any[] = [];
+    const u = CreditService.subscribe(c => { credits = c; });
+    await waitFor(() => credits.length > 0);
+    const before = creditBalances(credits)['u-std'] || 0;
+    const args = { gameId: 'config', prizeId: 'ambo' as const, title: 'Tombola', credits: [{ key: 'tombola_ambo_t1', staffId: 'u-std', staffName: 'Mario', amount: 1.2 }], cashReason: 'Tombola – Ambo: Mario' };
+    const r = await TombolaService.convertPrizeToCredit(args);
+    assert.equal(r.cashReversed, true);
+    await waitFor(() => Math.abs((creditBalances(credits)['u-std'] || 0) - (before + 1.2)) < 1e-9);
+    await waitFor(() => cash.some(c => c.reason === 'Tombola – Ambo: Mario' && c.isDeleted === true));
+    await waitFor(() => tConfig.prizePayments.ambo === 'credit');
+    await assert.rejects(TombolaService.convertPrizeToCredit(args), /già accreditato/);
+    u();
+});
+await test('tombola: premio di una partita archiviata convertito in credito', async () => {
+    await db.collection('tombola').doc('storico_test').set({ title: 'Natale 2025', winners: [{ prize: 'Cinquina', amount: 2, winners: ['Mario Rossi'] }] });
+    await db.collection('cash_movements').add({ amount: 2, reason: 'Natale 2025 – Cinquina: Mario Rossi', type: 'withdrawal', category: 'bar', timestamp: new Date().toISOString() });
+    const args = { gameId: 'storico_test', prizeId: 'cinquina' as const, title: 'Natale 2025', credits: [{ key: 'tombola_storico_test_cinquina_0', staffId: 'u-std', staffName: 'Mario Rossi', amount: 2 }], cashReason: 'Natale 2025 – Cinquina: Mario Rossi' };
+    const r = await TombolaService.convertPrizeToCredit(args);
+    assert.equal(r.cashReversed, true);
+    const g = await db.collection('tombola').doc('storico_test').get();
+    assert.deepEqual(g.data()!.creditedPrizes, ['cinquina']);
+    await assert.rejects(TombolaService.convertPrizeToCredit(args), /già accreditato/);
+});
 await test('tombola: nuova partita azzera cartelle e numeri, salva lo storico', async () => {
     await TombolaService.endGame();
     await TombolaService.newGame({ title: 'Tombola' });

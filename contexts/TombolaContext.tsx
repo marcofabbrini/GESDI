@@ -18,6 +18,7 @@ interface TombolaContextType {
     undoLast: () => Promise<void>;
     updateConfig: (cfg: Partial<TombolaConfig>) => Promise<void>;
     payPrize: typeof TombolaService.payPrize;
+    convertPrizeToCredit: typeof TombolaService.convertPrizeToCredit;
     newGame: (summary: Record<string, unknown>) => Promise<void>;
 }
 
@@ -50,6 +51,7 @@ export const TombolaProvider: React.FC<{ children: ReactNode }> = ({ children })
             undoLast: TombolaService.undoLast,
             updateConfig: TombolaService.updateConfig,
             payPrize: TombolaService.payPrize,
+            convertPrizeToCredit: TombolaService.convertPrizeToCredit,
             newGame: TombolaService.newGame,
         }}>
             {children}

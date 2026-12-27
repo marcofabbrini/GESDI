@@ -172,6 +172,59 @@ export const TombolaService = {
         });
     },
 
+    /**
+     * Converte in CREDITO BAR un premio già segnato come consegnato in contanti (prima che esistesse il credito),
+     * della partita corrente (gameId = 'config') o di una partita archiviata (gameId = 'storico_...').
+     * L'uscita di cassa registrata alla consegna viene annullata, così il denaro resta al bar e si spende come credito.
+     * Gli accrediti hanno id fissi: ripetere l'operazione non accredita due volte.
+     */
+    convertPrizeToCredit: async (params: {
+        gameId: string; prizeId: TombolaPrizeId; title: string;
+        credits: { key: string; staffId: string; staffName: string; amount: number }[];
+        cashReason?: string;
+    }) => {
+        const { gameId, prizeId, title, credits, cashReason } = params;
+        if (credits.length === 0) throw new Error('Nessun vincitore da accreditare.');
+        // Uscita in contanti registrata alla consegna (stesso testo usato da payPrize).
+        const cashSnap = cashReason ? await db.collection('cash_movements').where('reason', '==', cashReason).get() : null;
+        const cashDoc = cashSnap?.docs.find(d => { const m = d.data() as any; return m.type === 'withdrawal' && !m.isDeleted; });
+        const gameRef = db.collection('tombola').doc(gameId);
+        await db.runTransaction(async (t) => {
+            const snap = await t.get(gameRef);
+            if (!snap.exists) throw new Error('Partita non trovata.');
+            const g = snap.data() as any;
+            const already = gameId === 'config' ? g.prizePayments?.[prizeId] === 'credit' : (g.creditedPrizes || []).includes(prizeId);
+            if (already) throw new Error('Premio già accreditato come credito.');
+            const now = new Date().toISOString();
+            for (const c of credits) {
+                if (!(c.amount > 0)) continue;
+                t.set(db.collection('bar_credits').doc(c.key), {
+                    staffId: c.staffId, staffName: c.staffName, amount: Math.round(c.amount * 100) / 100,
+                    reason: `${title} – ${PRIZE_LABELS[prizeId]} (convertito in credito)`, source: 'tombola', timestamp: now,
+                });
+            }
+            if (cashDoc) {
+                t.update(db.collection('cash_movements').doc(cashDoc.id), { isDeleted: true, deletedBy: 'Premio convertito in credito bar', deletedAt: now });
+            }
+            if (gameId === 'config') {
+                t.update(gameRef, {
+                    paidPrizes: Array.from(new Set([...(g.paidPrizes || []), prizeId])),
+                    prizePayments: { ...(g.prizePayments || {}), [prizeId]: 'credit' },
+                });
+            } else {
+                t.update(gameRef, { creditedPrizes: [...(g.creditedPrizes || []), prizeId] });
+            }
+        });
+        return { cashReversed: !!cashDoc };
+    },
+
+    /** Partite archiviate (riepiloghi salvati da "Prepara nuova partita"). */
+    subscribeToArchive: (onUpdate: (games: any[]) => void) => {
+        return db.collection('tombola').onSnapshot((snap) => {
+            onUpdate(snap.docs.filter(d => d.id.startsWith('storico_')).map(d => ({ ...d.data(), id: d.id })));
+        });
+    },
+
     /** Nuova partita: salva un riepilogo, cancella cartelle e numeri, mantiene prezzi e premi. */
     newGame: async (summary: Record<string, unknown>) => {
         const tickets = await db.collection('tombola_tickets').get();
