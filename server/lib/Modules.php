@@ -121,15 +121,19 @@ final class ShiftScope
         return is_string($shift) ? strtolower(trim($shift)) : '';
     }
 
+    /** Utente tecnico "cassa": stessa regola di utils/staff.ts. */
+    public static function isCashbox(stdClass $staff): bool
+    {
+        return is_bool($staff->isCashbox ?? null) ? $staff->isCashbox : preg_match('/^\s*cassa(\s|$)/iu', (string) ($staff->name ?? '')) === 1;
+    }
+
     /** Imposta il turno dell'utente collegato. $home = l'utente sta lavorando sulla propria sede. */
     public static function setFromUser(stdClass $staff, bool $home): void
     {
         self::$shift = null;
         self::$active = null;
         $shift = self::normalize($staff->shift ?? null);
-        $isCashbox = is_bool($staff->isCashbox ?? null)
-            ? $staff->isCashbox
-            : preg_match('/^\s*cassa(\s|$)/iu', (string) ($staff->name ?? '')) === 1;
+        $isCashbox = self::isCashbox($staff);
         if (!$home) {
             self::$reason = 'sede';
         } elseif ($isCashbox) {

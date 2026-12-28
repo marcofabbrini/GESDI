@@ -202,7 +202,7 @@ all'utente collegato, quindi una sede non può leggere né scrivere i dati di un
 | Mezzi operativi e controlli | mezzi operativi e relativi controlli |
 | Lavanderia | capi, consegne, spedizioni |
 | Interventi | interventi, tipologie, ufficiali di servizio |
-| Mensa di turno | spese, buoni pasto e cassa mensa di ogni turno (richiede il bar: usa il turnario delle presenze) |
+| Mensa di turno | presenze da pagare, spese, buoni pasto e cassa di ogni turno (richiede il bar: usa il turnario delle presenze) |
 
 Presenze, personale, promemoria e impostazioni generali sono sempre attivi. Uno strumento spento sparisce dalla home e
 dall'area Admin, e il **server** lo applica davvero: le sue raccolte risultano vuote e le scritture sono rifiutate
@@ -219,8 +219,11 @@ sono per sede; il logo e i colori sono ancora quelli comuni.
 - **Turno delle persone:** lo cambia solo il Super Admin. Gli altri admin creano persone solo nel proprio turno e non
   possono reimpostare la password di chi è in un altro turno.
 - **Attivazione:** la mensa di un turno parte spenta. Una persona del turno la chiede dalla sezione Mensa, il Super Admin la approva.
-- **Buoni:** uno per ogni presenza nel turnario dal giorno di attivazione. Se una presenza viene corretta il saldo segue;
-  le spese già registrate non cambiano. Le righe "Sostituzione" valgono per la Tessera Turno.
+- **Quote:** ogni presenza nel turnario dal giorno di attivazione vale una quota da un buono. Si versa mettendo un buono
+  in una spesa oppure pagando a fine mese, in buoni o in contanti (*Mensa → Fine mese*). Ogni pagamento resta tra i
+  movimenti con chi l'ha registrato. Se una presenza viene corretta il conto segue; le spese già registrate non cambiano.
+- **Cassa turno:** contiene contanti e buoni. Gli acquisti al bar fatti con l'utente "Cassa" del turno si scalano da soli
+  dal giorno di attivazione.
 - **Sedi con strumenti già configurati:** la mensa va accesa in *Admin → Sedi*, non compare da sola.
 - **Permessi:** tutti registrano e annullano spese e movimenti; dal livello 2 si correggono spese, saldi e valore del buono; dal 3 si elimina.
 

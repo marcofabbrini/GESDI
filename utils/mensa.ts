@@ -1,9 +1,11 @@
-import type { AttendanceRecord, AttendanceStatus, MensaCard, MensaExpense, Shift, StaffMember } from '../types';
+import type { AttendanceRecord, AttendanceStatus, MensaCard, MensaExpense, MensaMovement, Order, Shift, StaffMember } from '../types';
 import { VVF_GRADES } from '../constants';
 import { isCashbox } from './staff';
 
-/** Tessera a cui vanno i buoni delle righe "Sostituzione" del turnario. */
-export const TESSERA_TURNO = 'TESSERA_TURNO';
+/** Voce unica per le righe "Sostituzione" del turnario. */
+export const SOSTITUZIONI = 'TESSERA_TURNO';
+/** Nelle spese: buoni presi da quelli lasciati in cassa turno. */
+export const CASSA_TURNO = 'CASSA_TURNO';
 const SUBSTITUTES = ['sub_1', 'sub_2', 'sub_3'];
 /** Stati che valgono come presenza. Stesso elenco sul server: Mensa::PRESENT. */
 const PRESENT: AttendanceStatus[] = ['present', 'substitution', 'sub1', 'sub2', 'sub3'];
@@ -26,6 +28,14 @@ export const shiftPeople = (staff: StaffMember[], shift: Shift): StaffMember[] =
         .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
 };
 
+/** Tutti i conti del turno: persone, sostituzioni e chi ha cambiato turno (resta finché ha un saldo aperto). */
+export const accountHolders = (people: StaffMember[], cards: Record<string, MensaCard>): (MensaPerson & { isFormer?: boolean })[] => [
+    ...people.map(p => ({ id: p.id, name: p.name })),
+    { id: SOSTITUZIONI, name: 'Sostituzioni' },
+    ...Object.entries(cards).filter(([id]) => id !== SOSTITUZIONI && !people.some(p => p.id === id))
+        .map(([id, c]) => ({ id, name: `${c.name} (non più nel turno)`, isFormer: true })),
+];
+
 /** Chi risulta presente nel turnario, sostituzioni comprese. */
 export const presentPeople = (rec: AttendanceRecord | undefined, people: StaffMember[]): MensaPerson[] => {
     if (!rec) return [];
@@ -37,21 +47,72 @@ export const presentPeople = (rec: AttendanceRecord | undefined, people: StaffMe
     ];
 };
 
-/** Buoni maturati: uno per presenza dalla data di avvio, tra due date comprese. */
-export const earnedVouchers = (personId: string, records: AttendanceRecord[], from: string, to = '9999'): number => {
-    const ids = personId === TESSERA_TURNO ? SUBSTITUTES : [personId];
+/** Presenze tra due date comprese. Ogni presenza è una quota da un buono. */
+export const presenceCount = (personId: string, records: AttendanceRecord[], from: string, to = '9999'): number => {
+    const ids = personId === SOSTITUZIONI ? SUBSTITUTES : [personId];
     return records.filter(r => r.date >= from && r.date <= to)
         .reduce((n, r) => n + ids.filter(id => isPresent(r, id)).length, 0);
 };
 
-/** Buoni disponibili. Segue da sola le correzioni fatte nel turnario. */
-export const voucherBalance = (personId: string, cards: Record<string, MensaCard>, records: AttendanceRecord[], startDate: string): number =>
-    (cards[personId]?.vouchers ?? 0) + earnedVouchers(personId, records, startDate);
+/** Quote ancora da versare (negativo: in credito). Segue da sola le correzioni fatte nel turnario. */
+export const quotasDue = (personId: string, cards: Record<string, MensaCard>, records: AttendanceRecord[], startDate: string): number =>
+    (cards[personId]?.vouchers ?? 0) + presenceCount(personId, records, startDate);
 
-/** Buoni usati in un mese (AAAA-MM). */
-export const spentVouchers = (personId: string, expenses: MensaExpense[], month: string): number =>
-    expenses.filter(e => !e.isCancelled && e.date.startsWith(month))
+/** Buoni messi nelle spese (nei mesi scelti da `inMonth`, AAAA-MM). */
+const usedVouchers = (personId: string, expenses: MensaExpense[], inMonth: (month: string) => boolean): number =>
+    expenses.filter(e => !e.isCancelled && inMonth(e.date.slice(0, 7)))
         .reduce((n, e) => n + (e.splits.find(s => s.personId === personId)?.vouchers ?? 0), 0);
+
+/** Pagamenti di fine mese di una persona, annullati esclusi. */
+export const personPayments = (personId: string, movements: MensaMovement[], inMonth: (month: string) => boolean): MensaMovement[] =>
+    movements.filter(m => m.type === 'PAYMENT' && !m.isCancelled && m.personId === personId && inMonth(m.month ?? ''));
+
+export interface MonthRow {
+    id: string; name: string;
+    presences: number;
+    /** Buoni già messi nelle spese del mese. */
+    used: number;
+    paidVouchers: number; paidCash: number;
+    /** Quote rimaste indietro (o in credito) dai mesi prima. */
+    carried: number;
+    /** Quote da pagare a fine mese, arretrati compresi. */
+    due: number;
+}
+
+/** Conto di una persona per un mese (AAAA-MM). */
+export const monthRow = (
+    person: MensaPerson, month: string, startDate: string,
+    data: { cards: Record<string, MensaCard>; expenses: MensaExpense[]; movements: MensaMovement[] }, records: AttendanceRecord[],
+): MonthRow => {
+    const { id, name } = person;
+    const quotas = (inMonth: (m: string) => boolean) => personPayments(id, data.movements, inMonth)
+        .reduce((n, m) => n + (m.vouchers ?? 0) + (m.cashQuotas ?? 0), 0);
+    const first = `${month}-01` > startDate ? `${month}-01` : startDate;
+    const presences = presenceCount(id, records, first, `${month}-31`);
+    const used = usedVouchers(id, data.expenses, m => m === month);
+    const payments = personPayments(id, data.movements, m => m === month);
+    const later = (m: string) => m > month;
+    // Dal totale di oggi si toglie quello che riguarda i mesi successivi.
+    const due = quotasDue(id, data.cards, records, startDate)
+        - presenceCount(id, records, startDate > `${month}-32` ? startDate : `${month}-32`)
+        + usedVouchers(id, data.expenses, later) + quotas(later);
+    return {
+        id, name, presences, used, due,
+        paidVouchers: payments.reduce((n, m) => n + (m.vouchers ?? 0), 0),
+        paidCash: payments.reduce((n, m) => n + m.amount, 0),
+        carried: due - (presences - used - quotas(m => m === month)),
+    };
+};
+
+/** Acquisti al bar fatti con l'utente "Cassa" del turno: li paga la cassa turno. Stessa regola sul server: Mensa::barSpent. */
+export const barPurchases = (orders: Order[], staff: StaffMember[], shift: Shift, startDate: string): Order[] => {
+    const tills = new Set(staff.filter(s => isCashbox(s) && (s.shift ?? '').toLowerCase() === shift).map(s => s.id));
+    const from = new Date(`${startDate}T00:00:00`).getTime();
+    return orders.filter(o => tills.has(o.staffId) && !o.isDeleted && new Date(o.timestamp).getTime() >= from);
+};
+
+export const quoteLabel = (n: number) => `${n} ${Math.abs(n) === 1 ? 'buono' : 'buoni'}`;
+export const monthLabel = (month: string) => new Date(`${month}-15T12:00:00`).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
 
 /** Partecipanti a una spesa che nel turnario non risultano presenti (aggiunti a mano, o presenze corrette dopo). */
 export const notPresent = (e: MensaExpense, records: AttendanceRecord[]): string[] => {

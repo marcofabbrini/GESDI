@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { MensaAccess, MensaExpense, Shift } from '../types';
+import { MensaAccess, MensaExpense, Order, Shift } from '../types';
 import { useBar } from '../contexts/BarContext';
 import { MensaBlock, MensaData, MensaService, useMensaAccess, useMensaData } from '../services/mensaService';
-import { dayLabel, earnedVouchers, euro, localDay, notPresent, parseAmount, presentPeople, shiftPeople, shiftRecords, spentVouchers, TESSERA_TURNO, voucherBalance } from '../utils/mensa';
+import { CASSA_TURNO, accountHolders, barPurchases, dayLabel, euro, localDay, notPresent, parseAmount, presentPeople, quotasDue, quoteLabel, shiftPeople, shiftRecords } from '../utils/mensa';
 import { useScrollTop } from '../utils/useScrollTop';
-import { sedeFullName } from '../utils/tenant';
 import { BackArrowIcon } from './Icons';
 import MensaExpenseForm from './MensaExpenseForm';
+import MensaMonth from './MensaMonth';
 
 interface MensaViewProps {
     onGoBack: () => void;
@@ -14,7 +14,7 @@ interface MensaViewProps {
 }
 
 const SHIFTS: Shift[] = ['a', 'b', 'c', 'd'];
-type Tab = 'home' | 'new' | 'expenses' | 'fund' | 'cards' | 'month' | 'settings';
+type Tab = 'home' | 'new' | 'expenses' | 'fund' | 'balances' | 'month' | 'settings';
 type Run = (fn: () => Promise<unknown>, ok?: string) => Promise<boolean>;
 
 const card = 'bg-white rounded-xl shadow-md border border-slate-200 p-4 md:p-6';
@@ -138,7 +138,7 @@ const AccessPanel: React.FC<{ access: Partial<Record<Shift, MensaAccess>>; run: 
 interface SectionProps { data: MensaData; level: number; run: Run }
 
 const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run: Run; onOpenAttendance: () => void; superPanel: React.ReactNode }> = ({ shift, startDate, level, run, onOpenAttendance, superPanel }) => {
-    const { staff, attendanceRecords, getNow, activeBarUser } = useBar();
+    const { staff, orders, attendanceRecords, getNow, activeBarUser } = useBar();
     const data = useMensaData();
     const [tab, setTab] = useState<Tab>('home');
     useScrollTop(tab);
@@ -149,8 +149,10 @@ const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run
     const today = localDay(getNow());
     const todayRecord = records.find(r => r.date === today);
     const present = presentPeople(todayRecord, people);
-    const myBalance = activeBarUser ? voucherBalance(activeBarUser.id, data.cards, records, startDate) : 0;
-    const tabs: [Tab, string][] = [['home', 'Home'], ['expenses', 'Spese'], ['fund', 'Cassa'], ['cards', 'Buoni'], ['month', 'Mese'],
+    const myDue = activeBarUser ? quotasDue(activeBarUser.id, data.cards, records, startDate) : 0;
+    const barOrders = barPurchases(orders, staff, shift, startDate);
+    const cash = Math.round((data.settings.fundBalance - barOrders.reduce((n, o) => n + o.total, 0)) * 100) / 100;
+    const tabs: [Tab, string][] = [['home', 'Home'], ['expenses', 'Spese'], ['fund', 'Cassa'], ['month', 'Fine mese'], ['balances', 'Saldi'],
         ...(level >= 2 ? [['settings', 'Impostazioni'] as [Tab, string]] : [])];
 
     return (
@@ -169,8 +171,8 @@ const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run
                     <div className="space-y-4">
                         <button onClick={() => setTab('new')} className={`${primary} w-full text-lg py-4`}>Nuova spesa</button>
                         <div className="grid grid-cols-2 gap-4">
-                            <button onClick={() => setTab('fund')} className={`${card} text-left`}><span className={label}>Cassa turno</span><span className={`text-2xl md:text-3xl font-black ${data.settings.fundBalance < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(data.settings.fundBalance)}</span></button>
-                            <button onClick={() => setTab('cards')} className={`${card} text-left`}><span className={label}>I miei buoni</span><span className={`text-2xl md:text-3xl font-black ${myBalance < 0 ? 'text-red-600' : 'text-slate-800'}`}>{myBalance}</span></button>
+                            <button onClick={() => setTab('fund')} className={`${card} text-left`}><span className={label}>Cassa turno</span><span className={`text-2xl md:text-3xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}</span><span className="block text-sm text-slate-500">e {quoteLabel(data.settings.fundVouchers)}</span></button>
+                            <button onClick={() => setTab('month')} className={`${card} text-left`}><span className={label}>{myDue < 0 ? 'Il mio credito' : 'Devo versare'}</span><span className={`text-2xl md:text-3xl font-black ${myDue < 0 ? 'text-green-700' : 'text-slate-800'}`}>{quoteLabel(Math.abs(myDue))}</span><span className="block text-sm text-slate-500">oppure {euro(Math.abs(myDue) * data.settings.voucherValue)}</span></button>
                         </div>
                         <section className={card}>
                             <div className="flex justify-between items-center gap-3 mb-2">
@@ -195,10 +197,10 @@ const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run
                 )}
                 {tab === 'new' && <MensaExpenseForm people={people} records={records} cards={data.cards} settings={data.settings} startDate={startDate} today={today} onOpenAttendance={onOpenAttendance} onDone={() => setTab('home')} run={run} />}
                 {tab === 'expenses' && <Expenses data={data} level={level} run={run} records={records} />}
-                {tab === 'fund' && <Fund data={data} level={level} run={run} />}
-                {tab === 'cards' && <Cards data={data} level={level} run={run} people={people} records={records} startDate={startDate} />}
-                {tab === 'month' && <Month data={data} people={people} records={records} startDate={startDate} today={today} shift={shift} />}
-                {tab === 'settings' && <Settings data={data} level={level} run={run} />}
+                {tab === 'fund' && <Fund data={data} level={level} run={run} cash={cash} barOrders={barOrders} />}
+                {tab === 'balances' && <Balances data={data} level={level} run={run} people={people} records={records} startDate={startDate} />}
+                {tab === 'month' && <MensaMonth data={data} people={people} records={records} startDate={startDate} today={today} shift={shift} cash={cash} run={run} />}
+                {tab === 'settings' && <Settings data={data} level={level} run={run} cash={cash} />}
             </main>
         </>
     );
@@ -266,7 +268,7 @@ const ExpenseRow: React.FC<{ e: MensaExpense; open: boolean; onToggle: () => voi
     );
 };
 
-const Fund: React.FC<SectionProps> = ({ data, level, run }) => {
+const Fund: React.FC<SectionProps & { cash: number; barOrders: Order[] }> = ({ data, level, run, cash, barOrders }) => {
     const [amountText, setAmountText] = useState('');
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
@@ -276,18 +278,20 @@ const Fund: React.FC<SectionProps> = ({ data, level, run }) => {
         if (await run(() => MensaService.addMovement(type, amount!, text), type === 'DEPOSIT' ? 'Versamento registrato.' : 'Prelievo registrato.')) { setAmountText(''); setText(''); }
         setBusy(false);
     };
-    // Estratto conto: movimenti a mano e quote di cassa delle spese insieme.
+    // Estratto conto: movimenti, quote di cassa delle spese e acquisti al bar insieme.
     const rows = [
-        ...data.movements.map(m => ({ id: m.id, at: m.date, text: m.description, by: m.by, amount: m.amount, off: !!m.isCancelled, manual: true })),
-        ...data.expenses.filter(e => e.fundAmount !== 0).map(e => ({ id: e.id, at: e.createdAt, text: `Spesa: ${e.description}`, by: e.by, amount: -e.fundAmount, off: !!e.isCancelled, manual: false })),
+        ...data.movements.map(m => ({ id: m.id, at: m.date, text: m.description, by: m.by, amount: m.amount, vouchers: m.vouchers ?? 0, off: !!m.isCancelled, manual: true })),
+        ...data.expenses.map(e => ({ id: e.id, at: e.createdAt, text: `Spesa: ${e.description}`, by: e.by, amount: -e.fundAmount, vouchers: -(e.splits.find(s => s.personId === CASSA_TURNO)?.vouchers ?? 0), off: !!e.isCancelled, manual: false }))
+            .filter(r => r.amount !== 0 || r.vouchers !== 0),
+        ...barOrders.map(o => ({ id: o.id, at: o.timestamp, text: `Bar: ${o.items.map(i => i.product.name).join(', ') || 'acquisto'}`, by: o.staffName ?? 'Cassa', amount: -o.total, vouchers: 0, off: false, manual: false })),
     ].sort((a, b) => b.at.localeCompare(a.at));
     const invalid = busy || amount === null || amount <= 0;
     return (
         <div className="space-y-4">
             <section className={card}>
-                <span className={label}>Saldo della cassa turno</span>
-                <p className={`text-4xl font-black ${data.settings.fundBalance < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(data.settings.fundBalance)}</p>
-                <p className="text-xs text-slate-500 mt-1">È separata dalla cassa del bar.</p>
+                <span className={label}>In cassa turno</span>
+                <p className={`text-4xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}<span className="text-lg text-slate-500"> e {quoteLabel(data.settings.fundVouchers)}</span></p>
+                <p className="text-xs text-slate-500 mt-1">Gli acquisti al bar fatti con la Cassa Comune del turno si scalano da soli.</p>
                 <div className="grid sm:grid-cols-2 gap-2 mt-4">
                     <input aria-label="Importo" inputMode="decimal" placeholder="Importo €" value={amountText} onChange={e => setAmountText(e.target.value)} className={field} />
                     <input aria-label="Motivo" maxLength={160} placeholder="Motivo" value={text} onChange={e => setText(e.target.value)} className={field} />
@@ -301,8 +305,11 @@ const Fund: React.FC<SectionProps> = ({ data, level, run }) => {
                 <ul className="divide-y divide-slate-100">
                     {rows.map(r => (
                         <li key={r.id} className={`py-3 flex items-center gap-3 ${r.off ? 'opacity-50' : ''}`}>
-                            <span className="flex-1 min-w-0"><b className={`block truncate text-slate-800 ${r.off ? 'line-through' : ''}`}>{r.text}</b><span className="text-xs text-slate-500">{dayLabel(r.at)}, {r.by}{r.off && ', annullato'}</span></span>
-                            <b className={r.amount < 0 ? 'text-red-600' : 'text-green-700'}>{r.amount > 0 && '+'}{euro(r.amount)}</b>
+                            <span className="flex-1 min-w-0"><b className={`block break-words text-slate-800 ${r.off ? 'line-through' : ''}`}>{r.text}</b><span className="text-xs text-slate-500">{dayLabel(r.at)}, {r.by}{r.off && ', annullato'}</span></span>
+                            <b className="text-right">
+                                {(r.amount !== 0 || r.vouchers === 0) && <span className={`block ${r.amount < 0 ? 'text-red-600' : 'text-green-700'}`}>{r.amount > 0 && '+'}{euro(r.amount)}</span>}
+                                {r.vouchers !== 0 && <span className={`block ${r.vouchers < 0 ? 'text-red-600' : 'text-green-700'}`}>{r.vouchers > 0 && '+'}{quoteLabel(r.vouchers)}</span>}
+                            </b>
                             {r.manual && !r.off && <button className={`${small} border-red-300 text-red-700`} onClick={() => { if (window.confirm('Annullare questo movimento?')) run(() => MensaService.cancelMovement(r.id), 'Movimento annullato.'); }}>Annulla</button>}
                             {r.manual && r.off && level >= 3 && <button className={`${small} border-red-600 text-red-700`} onClick={() => { if (window.confirm('Eliminare per sempre questo movimento?')) run(() => MensaService.deleteMovement(r.id), 'Movimento eliminato.'); }}>Elimina</button>}
                         </li>
@@ -313,28 +320,26 @@ const Fund: React.FC<SectionProps> = ({ data, level, run }) => {
     );
 };
 
-const Cards: React.FC<SectionProps & { people: People; records: Records; startDate: string }> = ({ data, level, run, people, records, startDate }) => {
+const Balances: React.FC<SectionProps & { people: People; records: Records; startDate: string }> = ({ data, level, run, people, records, startDate }) => {
     const { activeBarUser } = useBar();
-    // Chi ha cambiato turno resta in elenco finché ha un saldo da sistemare.
-    const former = Object.entries(data.cards).filter(([id]) => id !== TESSERA_TURNO && !people.some(p => p.id === id)).map(([id, c]) => ({ id, name: `${c.name} (non più nel turno)` }));
-    const rows = [...people.map(p => ({ id: p.id, name: p.name })), { id: TESSERA_TURNO, name: 'Tessera Turno' }, ...former]
-        .map(p => ({ ...p, n: voucherBalance(p.id, data.cards, records, startDate) }))
-        .filter(p => p.n !== 0 || !former.some(f => f.id === p.id));
+    const rows = accountHolders(people, data.cards)
+        .map(p => ({ ...p, n: quotasDue(p.id, data.cards, records, startDate) }))
+        .filter(p => p.n !== 0 || !p.isFormer);
     const edit = (id: string, name: string, n: number) => {
-        const v = window.prompt(`Buoni disponibili di ${name}:`, String(n));
+        const v = window.prompt(`Quote che ${name} deve ancora versare (con il meno davanti se è in credito):`, String(n));
         if (v === null) return;
         if (!/^-?\d+$/.test(v.trim())) return run(async () => { throw new Error('Scrivi un numero intero.'); });
         run(() => MensaService.saveCard(id, Number(v)), `Saldo di ${name} aggiornato.`);
     };
     return (
         <section className={card}>
-            <p className="text-sm text-slate-500 mb-3">Ogni presenza nel turnario dal {dayLabel(startDate)} vale un buono da {euro(data.settings.voucherValue)}. Se una presenza viene corretta, il saldo si aggiorna da solo. I buoni delle sostituzioni vanno alla Tessera Turno.</p>
+            <p className="text-sm text-slate-500 mb-3">Quote ancora da versare a oggi. Ogni presenza nel turnario dal {dayLabel(startDate)} ne vale una, cioè un buono o {euro(data.settings.voucherValue)}. Se una presenza viene corretta, il conto si aggiorna da solo.</p>
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {rows.map(p => (
                     <div key={p.id} className={`rounded-xl border-2 p-3 flex items-center gap-3 ${p.id === activeBarUser?.id ? 'border-orange-400 bg-orange-50' : 'border-slate-200'}`}>
-                        <p className="flex-1 min-w-0 font-bold text-slate-800 truncate">{p.name}</p>
-                        <span className={`text-2xl font-black tabular-nums ${p.n < 0 ? 'text-red-600' : 'text-slate-800'}`}>{p.n}</span>
-                        {level >= 2 && <button onClick={() => edit(p.id, p.name, p.n)} aria-label={`Correggi i buoni di ${p.name}`} className={`${small} border-slate-300 text-slate-600`}>✏️</button>}
+                        <p className="flex-1 min-w-0 font-bold text-slate-800 truncate">{p.name}{p.n < 0 && <span className="block text-xs font-medium text-green-700">in credito</span>}</p>
+                        <span className={`text-2xl font-black tabular-nums ${p.n < 0 ? 'text-green-700' : 'text-slate-800'}`}>{Math.abs(p.n)}</span>
+                        {level >= 2 && <button onClick={() => edit(p.id, p.name, p.n)} aria-label={`Correggi il saldo di ${p.name}`} className={`${small} border-slate-300 text-slate-600`}>✏️</button>}
                     </div>
                 ))}
             </div>
@@ -342,49 +347,13 @@ const Cards: React.FC<SectionProps & { people: People; records: Records; startDa
     );
 };
 
-const Month: React.FC<{ data: MensaData; people: People; records: Records; startDate: string; today: string; shift: Shift }> = ({ data, people, records, startDate, today, shift }) => {
-    const { tenant } = useBar();
-    const [month, setMonth] = useState(today.slice(0, 7));
-    const value = data.settings.voucherValue;
-    const from = startDate > `${month}-01` ? startDate : `${month}-01`;
-    const rows = [...people.map(p => ({ id: p.id, name: p.name })), { id: TESSERA_TURNO, name: 'Tessera Turno' }].map(p => {
-        const earned = earnedVouchers(p.id, records, from, `${month}-31`);
-        const spent = spentVouchers(p.id, data.expenses, month);
-        return { ...p, earned, spent, due: (earned - spent) * value };
-    });
-    const expenses = data.expenses.filter(e => !e.isCancelled && e.date.startsWith(month));
-    const title = new Date(`${month}-15T12:00:00`).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
-    const cell = 'py-2 px-2 text-right tabular-nums';
-    return (
-        <section className={`${card} print:shadow-none print:border-0`}>
-            <div className="flex items-end gap-3 mb-4 print:hidden">
-                <div className="flex-1"><label className={label} htmlFor="mensa-month">Mese</label><input id="mensa-month" type="month" max={today.slice(0, 7)} value={month} onChange={e => { if (e.target.value) setMonth(e.target.value); }} className={field} /></div>
-                <button onClick={() => window.print()} className={primary}>Stampa</button>
-            </div>
-            <div className="hidden print:block text-center mb-6"><h1 className="text-xl font-black">{sedeFullName(tenant)}</h1></div>
-            <h2 className="font-black text-slate-800 mb-1 capitalize">Mensa turno {shift.toUpperCase()}, {title}</h2>
-            <p className="text-sm text-slate-500 mb-3">{expenses.length} spese per {euro(expenses.reduce((n, e) => n + e.amount, 0))}. Cassa turno a oggi: {euro(data.settings.fundBalance)}.</p>
-            <table className="w-full text-sm">
-                <thead><tr className="text-xs uppercase text-slate-500 border-b-2 border-slate-200"><th className="py-2 text-left">Nome</th><th className={cell}>Maturati</th><th className={cell}>Usati</th><th className={cell}>Conguaglio</th></tr></thead>
-                <tbody className="divide-y divide-slate-100">
-                    {rows.map(r => (
-                        <tr key={r.id}>
-                            <td className="py-2 font-bold text-slate-800">{r.name}</td><td className={cell}>{r.earned}</td><td className={cell}>{r.spent}</td>
-                            <td className={`${cell} font-bold ${r.due > 0 ? 'text-red-600' : r.due < 0 ? 'text-green-700' : 'text-slate-500'}`}>{r.due > 0 ? `versa ${euro(r.due)}` : r.due < 0 ? `riceve ${euro(-r.due)}` : 'pari'}</td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
-            <p className="text-xs text-slate-500 mt-3">Conguaglio = buoni maturati meno buoni usati, per {euro(value)}. Chi ne ha usati meno versa in cassa turno, chi ne ha usati di più riceve.</p>
-        </section>
-    );
-};
-
-const Settings: React.FC<SectionProps> = ({ data, run }) => {
+const Settings: React.FC<SectionProps & { cash: number }> = ({ data, run, cash }) => {
     const [value, setValue] = useState(data.settings.voucherValue.toFixed(2).replace('.', ','));
     const [counted, setCounted] = useState('');
     const v = parseAmount(value);
-    const c = parseAmount(counted);
+    const [countedVouchers, setCountedVouchers] = useState('');
+    const c = counted.trim() === '' ? cash : parseAmount(counted);
+    const n = countedVouchers.trim() === '' ? data.settings.fundVouchers : /^\d+$/.test(countedVouchers.trim()) ? Number(countedVouchers) : null;
     return (
         <div className="space-y-4 max-w-2xl mx-auto">
             <section className={card}>
@@ -393,9 +362,13 @@ const Settings: React.FC<SectionProps> = ({ data, run }) => {
                 <p className="text-xs text-slate-500 mt-2">Vale per le prossime spese; quelle già registrate non cambiano.</p>
             </section>
             <section className={card}>
-                <label className={label} htmlFor="mensa-count">Contanti contati in cassa turno (€)</label>
-                <div className="flex gap-2"><input id="mensa-count" inputMode="decimal" placeholder={data.settings.fundBalance.toFixed(2).replace('.', ',')} className={field} value={counted} onChange={e => setCounted(e.target.value)} /><button className={primary} disabled={c === null} onClick={async () => { if (await run(() => MensaService.adjustFund(c!, 'Correzione saldo'), 'Saldo corretto.')) setCounted(''); }}>Correggi</button></div>
-                <p className="text-xs text-slate-500 mt-2">Porta il saldo a questa cifra e lascia la correzione tra i movimenti.</p>
+                <h2 className="font-black text-slate-800 mb-3">Conta della cassa turno</h2>
+                <div className="grid sm:grid-cols-2 gap-3 mb-3">
+                    <div><label className={label} htmlFor="mensa-count">Contanti (€)</label><input id="mensa-count" inputMode="decimal" placeholder={cash.toFixed(2).replace('.', ',')} className={field} value={counted} onChange={e => setCounted(e.target.value)} /></div>
+                    <div><label className={label} htmlFor="mensa-count-v">Buoni</label><input id="mensa-count-v" inputMode="numeric" placeholder={String(data.settings.fundVouchers)} className={field} value={countedVouchers} onChange={e => setCountedVouchers(e.target.value)} /></div>
+                </div>
+                <button className={primary} disabled={c === null || n === null || (c === cash && n === data.settings.fundVouchers)} onClick={async () => { if (await run(() => MensaService.adjustFund(c!, n!), 'Cassa corretta.')) { setCounted(''); setCountedVouchers(''); } }}>Correggi</button>
+                <p className="text-xs text-slate-500 mt-2">Porta la cassa a quello che hai contato e lascia la correzione tra i movimenti.</p>
             </section>
         </div>
     );

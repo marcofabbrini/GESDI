@@ -841,6 +841,34 @@ await test('mensa: il saldo buoni segue le presenze del turnario', async () => {
     await b2.call('mensa.card', { personId: 'TESSERA_TURNO', vouchers: 4 }); assert.equal(await cardOf(b1, 'TESSERA_TURNO'), 3);
     await b2.call('mensa.card', { personId: 'mb2', vouchers: 4 }); assert.equal(await cardOf(b1, 'mb2'), 4); // riposo: nessun buono
 });
+await test('mensa: a fine mese si paga in buoni o contanti, con traccia e annullo', async () => {
+    await b2.call('mensa.card', { personId: 'mb1', vouchers: 8 });
+    const month = today.slice(0, 7), cash = await fund(b1), card = await cardOf(b1, 'mb1');
+    const cfg = async () => (await b1.query('mensa_settings'))[0].data;
+    const v0 = (await cfg()).fundVouchers ?? 0;
+    const pay = d => b1.call('mensa.payment.add', { personId: 'mb1', month, vouchers: 3, cashQuotas: 2, ...d });
+    for (const bad of [{ vouchers: 0, cashQuotas: 0 }, { vouchers: -1 }, { cashQuotas: 1.5 }, { month: '2999-01' }, { month: '2026-13' }, { personId: 'mc1' }]) assert.equal((await pay(bad)).status, 422, JSON.stringify(bad));
+    assert.equal((await pay({})).status, 200);
+    assert.equal((await pay({})).status, 422); // ne restano 3: un secondo invio uguale non passa
+    const value = (await cfg()).voucherValue;
+    assert.equal(await fund(b1), cash + 2 * value); assert.equal((await cfg()).fundVouchers, v0 + 3); assert.equal(await cardOf(b1, 'mb1'), card - 5);
+    const m = (await b1.query('mensa_movements')).find(x => x.data.type === 'PAYMENT');
+    assert.equal(m.data.by.length > 0, true); assert.equal(m.data.month, month);
+    // i buoni lasciati in cassa pagano una spesa, ma non più di quanti ce ne sono
+    const buy = n => b1.call('mensa.expense.add', { date: today, amount: n * value, splits: [{ personId: 'CASSA_TURNO', vouchers: n }] });
+    assert.equal((await buy(v0 + 4)).status, 422);
+    const e = await buy(2); assert.equal(e.status, 200); assert.equal((await cfg()).fundVouchers, v0 + 1); assert.equal(await fund(b1), cash + 2 * value);
+    await b1.call('mensa.expense.cancel', { id: e.id }); assert.equal((await cfg()).fundVouchers, v0 + 3);
+    await b2.call('mensa.movement.cancel', { id: m.id }); await b2.call('mensa.movement.cancel', { id: m.id });
+    assert.equal(await fund(b1), cash); assert.equal((await cfg()).fundVouchers, v0); assert.equal(await cardOf(b1, 'mb1'), card);
+});
+await test('mensa: gli acquisti al bar della cassa del turno contano nel saldo contato', async () => {
+    const till = (await b1.query('staff')).find(s => s.data.username === 'cassab' || s.data.name === 'cassab').id;
+    const ts = new Date().toISOString();
+    assert.equal((await b1.commit([set('orders', 'mb-o1', { staffId: till, total: 12.5, timestamp: ts, items: [], tillId: 'TB' }), set('orders', 'mb-o2', { staffId: till, total: 99, timestamp: ts, items: [], tillId: 'TB', isDeleted: true }), set('orders', 'mb-o3', { staffId: 'mb1', total: 7, timestamp: ts, items: [], tillId: 'TB' })])).status, 200);
+    await b2.call('mensa.fund.adjust', { balance: 100, vouchers: 6 });
+    assert.equal(await fund(b1), 112.5); assert.equal((await b1.query('mensa_settings'))[0].data.fundVouchers, 6); // 112,50 meno 12,50 spesi al bar
+});
 await test('mensa: spegnerla nasconde i dati senza cancellarli', async () => {
     const before = await fund(b1);
     await mSuper.call('mensa.access.set', { shift: 'b', active: false }); assert.deepEqual(await b1.query('mensa_settings'), []);

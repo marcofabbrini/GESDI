@@ -9,8 +9,11 @@ declare(strict_types=1);
  * ogni azione aggiorna movimento e saldi nella stessa transazione, quindi due dispositivi che
  * agiscono insieme non possono contare due volte la stessa cosa.
  *
- * Raccolte: mensa_settings/config {voucherValue, fundBalance}, mensa_cards/{persona} {name, vouchers}
- * (saldo = vouchers + presenze nel turnario dalla data di avvio), mensa_expenses, mensa_receipts/{spesa_n} {image}, mensa_movements.
+ * Ogni presenza nel turnario è una quota da un buono: si versa mettendo un buono in una spesa oppure pagando
+ * a fine mese, in buoni o in contanti. La cassa turno contiene quindi contanti e buoni.
+ *
+ * Raccolte: mensa_settings/config {voucherValue, fundBalance, fundVouchers}, mensa_cards/{persona} {name, vouchers}
+ * (quote da versare = vouchers + presenze nel turnario dalla data di avvio), mensa_expenses, mensa_receipts/{spesa_n} {image}, mensa_movements.
  *
  * La mensa di ogni turno parte spenta: una persona del turno la chiede, il Super Admin la attiva
  * (mensa_access/{turno} {status: requested|active|off}). Attivarla non dà accesso ai dati degli altri turni.
@@ -20,6 +23,8 @@ declare(strict_types=1);
 final class Mensa
 {
     private const TESSERA = 'TESSERA_TURNO';
+    /** Nelle spese: buoni presi da quelli in cassa turno. */
+    private const FUND = 'CASSA_TURNO';
     /** Righe "Sostituzione" del turnario: i loro buoni vanno sulla Tessera Turno. */
     private const SUBSTITUTES = ['sub_1', 'sub_2', 'sub_3'];
     private const MAX_VOUCHERS = 8;
@@ -64,6 +69,8 @@ final class Mensa
                 return self::tx(static fn() => self::deleteExpense($b));
             case 'movement.add':
                 return self::tx(static fn() => self::addMovement($b, $who));
+            case 'payment.add':
+                return self::tx(static fn() => self::addPayment($b, $who));
             case 'movement.cancel':
                 return self::tx(static fn() => self::cancelMovement($b, $who));
             case 'movement.delete':
@@ -152,8 +159,21 @@ final class Mensa
         ]]]);
     }
 
+    private static function moveFundVouchers(int $delta): void
+    {
+        if ($delta !== 0) {
+            self::write([['op' => 'update', 'c' => 'mensa_settings', 'id' => 'config', 'data' => [
+                'fundVouchers' => (int) (self::config()->fundVouchers ?? 0) + $delta,
+            ]]]);
+        }
+    }
+
     private static function moveVouchers(string $personId, string $name, int $delta): void
     {
+        if ($personId === self::FUND) {
+            self::moveFundVouchers($delta);
+            return;
+        }
         $doc = Store::loadDoc('mensa_cards', $personId, true);
         self::write([['op' => 'set', 'c' => 'mensa_cards', 'id' => $personId, 'merge' => true, 'data' => [
             'name' => $name, 'vouchers' => (int) ($doc['data']->vouchers ?? 0) + $delta,
@@ -191,7 +211,7 @@ final class Mensa
     {
         $id = Store::checkId($id);
         if ($id === self::TESSERA) {
-            return 'Tessera Turno';
+            return 'Sostituzioni';
         }
         $staff = Store::loadDoc('staff', $id);
         if ($staff !== null && ShiftScope::normalize($staff['data']->shift ?? null) === ShiftScope::shift()) {
@@ -302,7 +322,10 @@ final class Mensa
                 self::bad('Buoni non validi: da 1 a ' . self::MAX_VOUCHERS . ' per persona.');
             }
             $euro = round($n * $value, 2);
-            $splits[$pid] = (object) ['personId' => $pid, 'name' => self::personName($pid), 'vouchers' => $n, 'amount' => $euro];
+            if ($pid === self::FUND && $n > (int) ($cfg->fundVouchers ?? 0)) {
+                self::bad('In cassa turno non ci sono abbastanza buoni.');
+            }
+            $splits[$pid] = (object) ['personId' => $pid, 'name' => $pid === self::FUND ? 'Buoni in cassa turno' : self::personName($pid), 'vouchers' => $n, 'amount' => $euro];
             $covered += $euro;
         }
 
@@ -403,13 +426,14 @@ final class Mensa
 
     // --- Cassa turno ---------------------------------------------------------
 
-    private static function movement(float $signed, string $type, string $description, array $who): void
+    private static function movement(float $signed, string $type, string $description, array $who, int $vouchers = 0): void
     {
         self::write([['op' => 'set', 'c' => 'mensa_movements', 'id' => self::newId(), 'data' => [
             'date' => self::now(), 'amount' => $signed, 'type' => $type, 'description' => $description,
             'by' => $who['name'], 'byId' => $who['id'],
-        ]]]);
+        ] + ($vouchers !== 0 ? ['vouchers' => $vouchers] : [])]]);
         self::moveFund($signed);
+        self::moveFundVouchers($vouchers);
     }
 
     private static function addMovement(stdClass $b, array $who): array
@@ -423,15 +447,93 @@ final class Mensa
         return [];
     }
 
-    /** Porta la cassa al saldo contato, lasciando traccia della correzione. */
+    /**
+     * Pagamento di fine mese: una persona salda le sue quote lasciando in cassa buoni, contanti o un po' e un po'.
+     * Resta tra i movimenti; annullandolo le quote tornano da pagare.
+     */
+    private static function addPayment(stdClass $b, array $who): array
+    {
+        $value = (float) (self::config()->voucherValue ?? 7);
+        $vouchers = $b->vouchers ?? 0;
+        $cash = $b->cashQuotas ?? 0;
+        if (!is_int($vouchers) || !is_int($cash) || $vouchers < 0 || $cash < 0 || $vouchers + $cash < 1 || $vouchers + $cash > 200) {
+            self::bad('Indica quanti buoni o quante quote in contanti vengono pagati.');
+        }
+        $month = $b->month ?? null;
+        if (!is_string($month) || !preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $month)
+            || $month > (new DateTimeImmutable('now', new DateTimeZone('Europe/Rome')))->format('Y-m')) {
+            self::bad('Mese non valido.');
+        }
+        $id = Store::checkId($b->personId ?? null);
+        $name = self::personName($id, true);
+        // Evita il doppio pagamento, anche da due dispositivi insieme (la riga delle impostazioni è bloccata).
+        $due = (int) (Store::loadDoc('mensa_cards', $id, true)['data']->vouchers ?? 0) + self::earned($id);
+        if ($vouchers + $cash > $due) {
+            self::bad($due > 0 ? 'Il pagamento supera le quote ancora da versare (' . $due . ').' : 'Questa persona non ha quote da versare.');
+        }
+        $amount = round($cash * $value, 2);
+        self::write([['op' => 'set', 'c' => 'mensa_movements', 'id' => self::newId(), 'data' => [
+            'date' => self::now(), 'amount' => $amount, 'type' => 'PAYMENT',
+            'description' => 'Mensa ' . substr($month, 5) . '/' . substr($month, 0, 4) . ': ' . $name,
+            'personId' => $id, 'month' => $month, 'vouchers' => $vouchers, 'cashQuotas' => $cash,
+            'by' => $who['name'], 'byId' => $who['id'],
+        ]]]);
+        self::moveVouchers($id, $name, -($vouchers + $cash));
+        self::moveFundVouchers($vouchers);
+        self::moveFund($amount);
+        return [];
+    }
+
+    /** Toglie dai saldi un movimento annullato o eliminato. */
+    private static function revertMovement(stdClass $m): void
+    {
+        self::moveFund(-(float) $m->amount);
+        self::moveFundVouchers(-(int) ($m->vouchers ?? 0));
+        if ($m->type === 'PAYMENT') {
+            self::moveVouchers((string) $m->personId, self::personName($m->personId, true), (int) $m->vouchers + (int) $m->cashQuotas);
+        }
+    }
+
+    /**
+     * Acquisti al bar fatti con l'utente "Cassa" del turno dalla data di avvio: li paga la cassa turno.
+     * Come i buoni si ricavano dai dati del bar, quindi uno scontrino corretto o annullato aggiorna da solo il saldo.
+     */
+    private static function barSpent(): float
+    {
+        $shift = (string) ShiftScope::shift();
+        $start = (string) (Store::loadDoc('mensa_access', $shift)['data']->startDate ?? '2999-01-01');
+        $from = (new DateTimeImmutable($start, new DateTimeZone('Europe/Rome')))->getTimestamp();
+        $tills = [];
+        foreach (Store::loadCollection('staff') as $row) {
+            if (ShiftScope::isCashbox($row['data']) && ShiftScope::normalize($row['data']->shift ?? null) === $shift) {
+                $tills[$row['id']] = true;
+            }
+        }
+        $sum = 0.0;
+        foreach ($tills === [] ? [] : Store::loadCollection('orders') as $row) {
+            $o = $row['data'];
+            if (isset($tills[$o->staffId ?? '']) && empty($o->isDeleted) && strtotime((string) ($o->timestamp ?? '')) >= $from) {
+                $sum += (float) ($o->total ?? 0);
+            }
+        }
+        return round($sum, 2);
+    }
+
+    /** Porta contanti e buoni in cassa alle quantità contate, lasciando traccia della correzione. */
     private static function adjustFund(stdClass $b, array $who): array
     {
         $target = self::money($b->balance ?? null, false);
-        $diff = round($target - (float) (self::config()->fundBalance ?? 0), 2);
-        if ($diff === 0.0) {
+        $cfg = self::config();
+        $diff = round($target + self::barSpent() - (float) ($cfg->fundBalance ?? 0), 2);
+        $n = $b->vouchers ?? (int) ($cfg->fundVouchers ?? 0);
+        if (!is_int($n) || $n < 0 || $n > 10000) {
+            self::bad('Numero di buoni non valido.');
+        }
+        $extra = $n - (int) ($cfg->fundVouchers ?? 0);
+        if ($diff === 0.0 && $extra === 0) {
             return ['changed' => false];
         }
-        self::movement($diff, 'ADJUST', self::text($b->description ?? null, 160, 'Correzione saldo'), $who);
+        self::movement($diff, 'ADJUST', self::text($b->description ?? null, 160, 'Correzione saldo'), $who, $extra);
         return ['changed' => true];
     }
 
@@ -445,7 +547,7 @@ final class Mensa
         self::write([['op' => 'update', 'c' => 'mensa_movements', 'id' => $b->id, 'data' => [
             'isCancelled' => true, 'cancelledBy' => $who['name'], 'cancelledAt' => self::now(),
         ]]]);
-        self::moveFund(-(float) $m->amount);
+        self::revertMovement($m);
         return ['changed' => true];
     }
 
@@ -455,7 +557,7 @@ final class Mensa
         $m = self::existing('mensa_movements', $b->id ?? null);
         self::write([['op' => 'delete', 'c' => 'mensa_movements', 'id' => $b->id]]);
         if (empty($m->isCancelled)) {
-            self::moveFund(-(float) $m->amount);
+            self::revertMovement($m);
         }
         return [];
     }
@@ -471,7 +573,7 @@ final class Mensa
         return [];
     }
 
-    /** Imposta il saldo buoni disponibile di una persona. */
+    /** Imposta quante quote deve ancora versare una persona (es. arretrati della vecchia app). */
     private static function saveCard(stdClass $b): array
     {
         self::config();

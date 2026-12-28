@@ -430,9 +430,10 @@ export interface MensaAccess {
     startDate?: string;
 }
 
-export interface MensaSettings { voucherValue: number; fundBalance: number }
+/** Cassa turno: contanti (al lordo degli acquisti al bar, vedi barPurchases) e buoni lasciati dalle persone. */
+export interface MensaSettings { voucherValue: number; fundBalance: number; fundVouchers: number }
 
-/** `vouchers` va sommato alle presenze del turnario: vedi voucherBalance in utils/mensa.ts */
+/** `vouchers` va sommato alle presenze del turnario: vedi quotasDue in utils/mensa.ts */
 export interface MensaCard { name: string; vouchers: number }
 
 export interface MensaExpense {
@@ -460,7 +461,13 @@ export interface MensaMovement {
     date: string;
     /** Con segno: positivo = entrata. */
     amount: number;
-    type: 'DEPOSIT' | 'WITHDRAWAL' | 'ADJUST';
+    type: 'DEPOSIT' | 'WITHDRAWAL' | 'ADJUST' | 'PAYMENT';
+    /** Buoni entrati (o usciti) dalla cassa turno. */
+    vouchers?: number;
+    /** Solo per i pagamenti di fine mese. */
+    personId?: string;
+    month?: string;
+    cashQuotas?: number;
     description: string;
     by: string;
     byId: string;

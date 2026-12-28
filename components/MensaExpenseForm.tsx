@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { AttendanceRecord, MensaCard, MensaSettings, StaffMember } from '../types';
 import { MensaService } from '../services/mensaService';
-import { compressPhoto, dayLabel, euro, MensaPerson, parseAmount, presentPeople, TESSERA_TURNO, voucherBalance } from '../utils/mensa';
+import { CASSA_TURNO, compressPhoto, dayLabel, euro, MensaPerson, parseAmount, presentPeople, quotasDue, quoteLabel, SOSTITUZIONI } from '../utils/mensa';
 import { useScrollTop } from '../utils/useScrollTop';
 
 interface Props {
@@ -57,8 +57,13 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
     const [vouchers, setVouchers] = useState<Record<string, number>>({});
     const [saving, setSaving] = useState(false);
     const value = settings.voucherValue;
-    // Le sostituzioni non hanno una tessera propria: i loro buoni stanno sulla Tessera Turno.
-    const payers: MensaPerson[] = [...eating.filter(p => !p.isSubstitute), { id: TESSERA_TURNO, name: 'Tessera Turno' }];
+    const payers: MensaPerson[] = [
+        ...eating.filter(p => !p.isSubstitute),
+        // Le sostituzioni hanno un conto unico.
+        ...(eating.some(p => p.isSubstitute) ? [{ id: SOSTITUZIONI, name: 'Sostituzioni' }] : []),
+        ...(settings.fundVouchers > 0 ? [{ id: CASSA_TURNO, name: 'Buoni in cassa turno' }] : []),
+    ];
+    const limit = (id: string) => id === CASSA_TURNO ? Math.min(MAX_VOUCHERS, settings.fundVouchers) : MAX_VOUCHERS;
     const splits = payers.filter(p => vouchers[p.id] > 0).map(p => ({ personId: p.id, name: p.name, vouchers: vouchers[p.id] }));
     const count = splits.reduce((n, s) => n + s.vouchers, 0);
     const covered = Math.round(count * value * 100) / 100;
@@ -69,12 +74,12 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
         setExcluded(s => s.has(p.id) ? new Set([...s].filter(x => x !== p.id)) : new Set(s).add(p.id));
     };
     const change = (id: string, delta: number) =>
-        setVouchers(v => ({ ...v, [id]: Math.min(MAX_VOUCHERS, Math.max(0, (v[id] ?? 0) + delta)) }));
+        setVouchers(v => ({ ...v, [id]: Math.min(limit(id), Math.max(0, (v[id] ?? 0) + delta)) }));
     const oneEach = () => {
         let left = amount ?? 0;
         const next: Record<string, number> = {};
         for (const p of payers) {
-            if (p.id === TESSERA_TURNO || left <= 0) continue;
+            if (p.id === CASSA_TURNO || p.id === SOSTITUZIONI || left <= 0) continue;
             next[p.id] = 1;
             left -= value;
         }
@@ -193,16 +198,16 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
                     <div className="divide-y divide-slate-100">
                         {payers.map(p => {
                             const n = vouchers[p.id] ?? 0;
-                            const left = voucherBalance(p.id, cards, records, startDate) - n;
+                            const left = (p.id === CASSA_TURNO ? settings.fundVouchers : quotasDue(p.id, cards, records, startDate)) - n;
                             return (
                                 <div key={p.id} className="flex items-center gap-3 py-2">
                                     <div className="flex-1 min-w-0">
                                         <p className="font-bold text-slate-800 truncate">{p.name}</p>
-                                        <p className={`text-xs ${left < 0 ? 'text-red-600 font-bold' : 'text-slate-500'}`}>{left < 0 ? `Va sotto di ${-left}` : `Gliene restano ${left}`}</p>
+                                        <p className="text-xs text-slate-500">{p.id === CASSA_TURNO ? `Ne restano ${left}` : left > 0 ? `Ancora da versare: ${left}` : left < 0 ? `In credito di ${-left}` : 'In pari'}</p>
                                     </div>
                                     <button onClick={() => change(p.id, -1)} disabled={n === 0} aria-label={`Togli un buono a ${p.name}`} className="w-11 h-11 rounded-full bg-slate-100 text-xl font-black text-slate-700 disabled:opacity-30">−</button>
                                     <span className="w-6 text-center text-lg font-black tabular-nums">{n}</span>
-                                    <button onClick={() => change(p.id, 1)} disabled={rest <= 0 || n >= MAX_VOUCHERS} aria-label={`Aggiungi un buono a ${p.name}`} className="w-11 h-11 rounded-full bg-orange-500 text-xl font-black text-white disabled:opacity-30">+</button>
+                                    <button onClick={() => change(p.id, 1)} disabled={rest <= 0 || n >= limit(p.id)} aria-label={`Aggiungi un buono a ${p.name}`} className="w-11 h-11 rounded-full bg-orange-500 text-xl font-black text-white disabled:opacity-30">+</button>
                                 </div>
                             );
                         })}
@@ -220,7 +225,7 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
                     <p><b>A tavola ({eating.length}):</b> {eating.map(p => p.name).join(', ')}</p>
                     {splits.length > 0 && (
                         <ul className="border-t border-slate-100 pt-3 space-y-1">
-                            {splits.map(s => <li key={s.personId} className="flex justify-between"><span>{s.name}</span><b>{s.vouchers} {s.vouchers === 1 ? 'buono' : 'buoni'}</b></li>)}
+                            {splits.map(s => <li key={s.personId} className="flex justify-between"><span>{s.name}</span><b>{quoteLabel(s.vouchers)}</b></li>)}
                         </ul>
                     )}
                 </div>
@@ -228,7 +233,7 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
 
             {step >= 2 && (
                 <div className={`rounded-xl p-4 font-bold text-sm ${rest > 0 ? 'bg-amber-50 text-amber-900 border border-amber-200' : 'bg-green-50 text-green-900 border border-green-200'}`}>
-                    <p>{count} {count === 1 ? 'buono' : 'buoni'}: {euro(covered)}</p>
+                    <p>{quoteLabel(count)}: {euro(covered)}</p>
                     <p>{rest > 0 ? `Dalla cassa turno: ${euro(rest)}` : rest < 0 ? `Avanzo che va in cassa turno: ${euro(-rest)}` : 'Coperta interamente dai buoni'}</p>
                 </div>
             )}

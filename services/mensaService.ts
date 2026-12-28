@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiCall, db } from '../lib/db';
+import { apiAction, apiCall, db } from '../lib/db';
 import type { MensaAccess, MensaCard, MensaExpense, MensaMovement, MensaSettings, Shift } from '../types';
 
 /**
@@ -7,7 +7,7 @@ import type { MensaAccess, MensaCard, MensaExpense, MensaMovement, MensaSettings
  * Le modifiche passano dalle azioni mensa.*, che aggiornano spese, buoni e cassa in un colpo solo.
  */
 type Params = Record<string, unknown>;
-const act = (op: string, params: Params = {}) => apiCall('mensa.' + op, params);
+const act = (op: string, params: Params = {}) => apiAction('mensa.' + op, params);
 
 export interface ReceiptData { amount: number; description: string; items: string[] }
 export interface NewExpense {
@@ -33,7 +33,9 @@ export const MensaService = {
     addMovement: (type: 'DEPOSIT' | 'WITHDRAWAL', amount: number, description: string) => act('movement.add', { type, amount, description }),
     cancelMovement: (id: string) => act('movement.cancel', { id }),
     deleteMovement: (id: string) => act('movement.delete', { id }),
-    adjustFund: (balance: number, description: string) => act('fund.adjust', { balance, description }),
+    adjustFund: (balance: number, vouchers: number) => act('fund.adjust', { balance, vouchers }),
+    /** Pagamento di fine mese: buoni lasciati in cassa e quote pagate in contanti. */
+    addPayment: (personId: string, month: string, vouchers: number, cashQuotas: number) => act('payment.add', { personId, month, vouchers, cashQuotas }),
 
     saveVoucherValue: (voucherValue: number) => act('settings', { voucherValue }),
     saveCard: (personId: string, vouchers: number) => act('card', { personId, vouchers }),
@@ -75,7 +77,7 @@ export function useMensaData(): MensaData | null {
     const [movements, setMovements] = useState<MensaMovement[] | null>(null);
     useEffect(() => {
         const stops = [
-            db.collection('mensa_settings').doc('config').onSnapshot(s => setSettings({ voucherValue: 7, fundBalance: 0, ...s.data() })),
+            db.collection('mensa_settings').doc('config').onSnapshot(s => setSettings({ voucherValue: 7, fundBalance: 0, fundVouchers: 0, ...s.data() })),
             db.collection('mensa_cards').onSnapshot(s => setCards(Object.fromEntries(s.docs.map(d => [d.id, d.data() as MensaCard])))),
             db.collection('mensa_expenses').onSnapshot(s => setExpenses(
                 s.docs.map(d => ({ ...d.data(), id: d.id }) as MensaExpense)

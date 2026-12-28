@@ -287,6 +287,13 @@ async function commitWrites(writes: Write[], reads: { c: string; id: string; v: 
     engine.kick();
 }
 
+/** Azione del server che modifica i dati: come per le scritture normali, le schermate si aggiornano subito. */
+export async function apiAction<T = any>(action: string, body: unknown = {}): Promise<T> {
+    const r = await apiCall<T>(action, body);
+    engine.kick();
+    return r;
+}
+
 function newId(): string {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
     const bytes = new Uint8Array(20);
