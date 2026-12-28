@@ -64,7 +64,7 @@ export const amountDue = (personId: string, { settings, cards }: Accounts, recor
 
 /** Quanto ha pagato una persona nelle spese (nei mesi scelti da `inMonth`, AAAA-MM). */
 const paidInExpenses = (personId: string, expenses: MensaExpense[], inMonth: (month: string) => boolean): number =>
-    cents(expenses.filter(e => !e.isCancelled && inMonth(e.date.slice(0, 7)))
+    cents(expenses.filter(e => !e.isCancelled && !e.imported && inMonth(e.date.slice(0, 7)))
         .reduce((n, e) => n + (e.splits.find(s => s.personId === personId)?.amount ?? 0), 0));
 
 /** Pagamenti di fine mese di una persona, annullati esclusi. */
@@ -133,7 +133,7 @@ export const monthLabel = (month: string) => new Date(`${month}-15T12:00:00`).to
 /** Partecipanti a una spesa che nel turnario non risultano presenti (presenze corrette dopo la registrazione). */
 export const notPresent = (e: MensaExpense, records: AttendanceRecord[]): string[] => {
     const rec = records.find(r => r.date === e.date);
-    if (!rec || e.isCancelled) return [];
+    if (!rec || e.isCancelled || e.imported) return [];
     return e.participants.filter(p => !isPresent(rec, p.personId)).map(p => p.name);
 };
 

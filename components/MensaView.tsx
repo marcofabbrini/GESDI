@@ -6,6 +6,7 @@ import { accountHolders, amountDue, amountInput, barPurchases, cents, dayLabel, 
 import { useScrollTop } from '../utils/useScrollTop';
 import { BackArrowIcon } from './Icons';
 import MensaExpenseForm from './MensaExpenseForm';
+import MensaImport from './MensaImport';
 import MensaMonth from './MensaMonth';
 
 interface MensaViewProps {
@@ -196,6 +197,7 @@ const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run
                             </ul>
                         </section>
                         {superPanel}
+                        {superPanel && <MensaImport people={people} shift={shift} run={run} />}
                     </div>
                 )}
                 {tab === 'new' && <MensaExpenseForm people={people} records={records} cards={data.cards} settings={data.settings} startDate={startDate} today={today} onOpenAttendance={onOpenAttendance} onDone={() => setTab('home')} run={run} />}
@@ -254,7 +256,7 @@ const ExpenseRow: React.FC<{ e: MensaExpense; open: boolean; onToggle: () => voi
                             <p className="sm:col-span-3 text-xs text-slate-500">La differenza di importo va sulla cassa turno. Quanto hanno pagato le persone non cambia.</p>
                         </div>
                     )}
-                    <div className="flex flex-wrap gap-2">
+                    {e.imported ? <p className="text-xs text-slate-500">Portata dalla vecchia app: si può solo consultare.</p> : <div className="flex flex-wrap gap-2">
                         {edit ? <>
                             <button className={`${small} border-slate-300`} onClick={() => setEdit(null)}>Lascia com'era</button>
                             <button className={`${small} border-orange-600 bg-orange-600 text-white disabled:opacity-40`} disabled={!edit.date || amount === null || amount <= 0}
@@ -264,7 +266,7 @@ const ExpenseRow: React.FC<{ e: MensaExpense; open: boolean; onToggle: () => voi
                             {!e.isCancelled && <button className={`${small} border-red-300 text-red-700`} onClick={() => { if (window.confirm('Annullare la spesa? Pagamenti e cassa tornano come prima; la spesa resta nell\'elenco come annullata.')) run(() => MensaService.cancelExpense(e.id), 'Spesa annullata.'); }}>Annulla spesa</button>}
                             {level >= 3 && <button className={`${small} border-red-600 bg-red-600 text-white`} onClick={() => { if (window.confirm('Eliminare per sempre la spesa e le sue foto?')) run(() => MensaService.deleteExpense(e.id), 'Spesa eliminata.'); }}>Elimina</button>}
                         </>}
-                    </div>
+                    </div>}
                 </div>
             )}
         </article>
@@ -283,7 +285,7 @@ const Fund: React.FC<SectionProps & { cash: number; barOrders: Order[]; subs: Re
     };
     // Estratto conto: movimenti, quote di cassa delle spese e acquisti al bar insieme.
     const rows = [
-        ...data.movements.map(m => ({ id: m.id, at: m.date, text: m.description, by: m.by, amount: m.amount, vouchers: m.vouchers ?? 0, off: !!m.isCancelled, manual: true })),
+        ...data.movements.map(m => ({ id: m.id, at: m.date, text: m.description, by: m.by, amount: m.amount, vouchers: m.vouchers ?? 0, off: !!m.isCancelled, manual: !m.imported })),
         ...data.expenses.map(e => ({ id: e.id, at: e.createdAt, text: `Spesa: ${e.description}`, by: e.by, amount: -e.fundAmount, vouchers: -(e.fundVouchers ?? 0), off: !!e.isCancelled, manual: false }))
             .filter(r => r.amount !== 0 || r.vouchers !== 0),
         ...barOrders.map(o => ({ id: o.id, at: o.timestamp, text: `Bar: ${o.items.map(i => i.product.name).join(', ') || 'acquisto'}`, by: o.staffName ?? 'Cassa', amount: -o.total, vouchers: 0, off: false, manual: false })),

@@ -9,6 +9,7 @@ import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decodeValue, decodeFields, buildSql } from '../tools/migrate-firestore.mjs';
+import { buildExport } from '../tools/export-mensa.mjs';
 
 let ok = 0;
 const t = (name, fn) => { try { fn(); ok++; console.log('  ok  ', name); } catch (e) { console.log('  FAIL', name, '\n      ', e.message); process.exitCode = 1; } };
@@ -33,6 +34,24 @@ t('buildSql: escape di apici, backslash, emoji; suddivisione in file', () => {
     assert.deepEqual(skipped, ['products/a/b']);
     assert.ok(files.every(f => f.startsWith('-- Importazione dati GESDI')));
     assert.ok(files[files.length - 1].includes('gd_collection_rev'));
+});
+
+t('export-mensa: persone, cassa, tessera e sostituzioni separate; niente dati personali', () => {
+    const d = (id, data) => ({ id, data, createTime: '2026-01-10T10:00:00Z' });
+    const out = buildExport({
+        users: [d('u1', { name: 'Mario', surname: 'Rossi', voucherBalance: 3, password: 'segreta', email: 'x@y.it' }), d('admin', { name: 'Admin', surname: 'System', voucherBalance: 0 }),
+            d('TESSERA_TURNO', { name: 'Tessera', voucherBalance: 5 }), d('SOSTITUZIONE', { name: 'Sostituzione 1', voucherBalance: 0 })],
+        expenses: [d('e1', { date: '2026-01-10', amount: 30, description: 'Coop', imageUrl: 'A', imageUrls: ['A'], splits: [
+            { userId: 'u1', vouchersUsed: 1, amountContributed: 7 }, { userId: 'TESSERA_TURNO', vouchersUsed: 2, amountContributed: 14 }, { userId: 'SHIFT_FUND', vouchersUsed: 0, amountContributed: 9 }] })],
+        fund_movements: [d('m1', { date: '2026-01-11T10:00:00Z', amount: 5, type: 'DEPOSIT', userName: 'Mario' })],
+        attendance: [d('a1', { date: '2026-01-10', userId: 'u1', isPresent: true }), d('a2', { date: '2026-01-10', userId: 'SOSTITUZIONE', isPresent: true })],
+        settings: [d('config', { voucherValue: 7, shiftFundBalance: -1.000001 })],
+    });
+    assert.deepEqual(out.people, [{ id: 'u1', name: 'Mario Rossi', vouchers: 3 }]);
+    assert.equal(out.cash, -1); assert.equal(out.cardVouchers, 5); assert.equal(out.lastPresence, '2026-01-10');
+    const e = out.expenses[0];
+    assert.deepEqual([e.splits, e.fundAmount, e.fundVouchers, e.participants, e.receipts], [[{ personId: 'u1', amount: 7 }], 9, 2, ['u1', 'sub_1'], ['A']]);
+    assert.ok(!JSON.stringify(out).includes('segreta') && !JSON.stringify(out).includes('x@y.it'));
 });
 
 // --- Con un finto server Firestore ---------------------------------------------------

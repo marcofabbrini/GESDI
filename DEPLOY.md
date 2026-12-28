@@ -225,6 +225,9 @@ sono per sede; il logo e i colori sono ancora quelli comuni.
   conto segue; le spese già registrate non cambiano.
 - **Cassa turno:** contiene contanti e una tessera con i buoni. Ogni sostituzione nel turnario aggiunge da sola un buono alla tessera. Gli acquisti al bar fatti con l'utente "Cassa" del turno si scalano da soli
   dal giorno di attivazione.
+- **Dati della vecchia app:** `node tools/export-mensa.mjs --project … --api-key …` prepara un file (contiene nomi e scontrini: non va messo nel
+  repository, che è pubblico). Il Super Admin lo carica da *Mensa → Home → Importa dalla vecchia app*, controlla nomi e saldi e conferma. Lo storico
+  resta consultabile ma non modificabile. Si può ripetere finché il turno non registra spese o movimenti in GESDI.
 - **Sedi con strumenti già configurati:** la mensa va accesa in *Admin → Sedi*, non compare da sola.
 - **Permessi:** tutti registrano e annullano spese e movimenti; dal livello 2 si correggono spese, saldi e valore del buono; dal 3 si elimina.
 

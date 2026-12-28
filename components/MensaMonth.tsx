@@ -44,7 +44,7 @@ const MensaMonth: React.FC<Props> = ({ data, people, records, startDate, today, 
             <div className="flex items-end gap-3 mb-4 print:hidden">
                 <div className="flex-1">
                     <label className="text-xs font-bold text-slate-500 uppercase block mb-1" htmlFor="mensa-month">Mese</label>
-                    <input id="mensa-month" type="month" max={today.slice(0, 7)} value={month} onChange={e => { if (e.target.value) setMonth(e.target.value); }} className="w-full border border-slate-300 rounded-lg p-3 font-bold text-slate-700 bg-white" />
+                    <input id="mensa-month" type="month" min={startDate.slice(0, 7)} max={today.slice(0, 7)} value={month} onChange={e => { if (e.target.value) setMonth(e.target.value); }} className="w-full border border-slate-300 rounded-lg p-3 font-bold text-slate-700 bg-white" />
                 </div>
                 <button onClick={() => window.print()} className="bg-slate-800 text-white font-bold px-4 py-3 rounded-xl">Stampa</button>
             </div>

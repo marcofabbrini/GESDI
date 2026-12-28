@@ -19,6 +19,11 @@ export interface NewExpense {
     /** Foto JPEG (data URL). */
     receipts: string[];
 }
+export interface ImportData {
+    expenses: Record<string, unknown>[];
+    movements: Record<string, unknown>[];
+    opening: { startDate: string; voucherValue: number; cash: number; vouchers: number; cards: { personId: string; due: number }[] };
+}
 /** Perché la mensa non è disponibile per l'utente: null = lo è. */
 export type MensaBlock = 'password' | 'sede' | 'shift' | 'cashbox' | null;
 
@@ -42,6 +47,17 @@ export const MensaService = {
     saveVoucherValue: (voucherValue: number) => act('settings', { voucherValue }),
     /** Quanto deve ancora versare una persona, in euro. */
     saveCard: (personId: string, due: number) => act('card', { personId, due }),
+
+    /** Porta nel turno i dati della vecchia app (solo Super Admin). Ripetibile finché il turno non registra qualcosa di suo. */
+    async importOld(d: ImportData, onProgress: (done: number, total: number) => void): Promise<void> {
+        await apiCall('mensa.import.begin');
+        await apiCall('mensa.import.history', { movements: d.movements });
+        for (let i = 0; i < d.expenses.length; i++) {
+            onProgress(i, d.expenses.length);
+            await apiCall('mensa.import.history', { expenses: [d.expenses[i]] });
+        }
+        await act('import.finish', d.opening as unknown as Params);
+    },
 
     readReceipt: (image: string) => apiCall<ReceiptData>('mensa.receipt.read', { image }),
     /** Le foto si scaricano solo quando si apre la spesa. */

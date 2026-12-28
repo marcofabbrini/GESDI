@@ -84,6 +84,15 @@ final class Mensa
                 return self::tx(static fn() => self::saveCard($b));
             case 'receipt.read':
                 return self::readReceipt($b);
+            case 'import.begin':
+                self::need($level, 4);
+                return self::tx(static fn() => self::importBegin());
+            case 'import.history':
+                self::need($level, 4);
+                return self::tx(static fn() => self::importHistory($b));
+            case 'import.finish':
+                self::need($level, 4);
+                return self::tx(static fn() => self::importFinish($b, $who));
             default:
                 throw new ApiException(404, 'unknown-action', 'Azione sconosciuta.');
         }
@@ -213,6 +222,16 @@ final class Mensa
             self::bad('Questa persona non è del tuo turno.');
         }
         return (string) ($card['data']->name ?? '');
+    }
+
+    /** Lo storico importato si consulta e basta: i saldi iniziali lo comprendono già. */
+    private static function editable(string $c, mixed $id): stdClass
+    {
+        $d = self::existing($c, $id);
+        if (!empty($d->imported)) {
+            self::bad('È una registrazione della vecchia app: si può solo consultare.');
+        }
+        return $d;
     }
 
     private static function existing(string $c, mixed $id): stdClass
@@ -412,7 +431,7 @@ final class Mensa
     private static function cancelExpense(stdClass $b, array $who): array
     {
         self::config();
-        $e = self::existing('mensa_expenses', $b->id ?? null);
+        $e = self::editable('mensa_expenses', $b->id ?? null);
         if (!empty($e->isCancelled)) {
             return ['changed' => false];
         }
@@ -427,7 +446,7 @@ final class Mensa
     private static function updateExpense(stdClass $b): array
     {
         self::config();
-        $e = self::existing('mensa_expenses', $b->id ?? null);
+        $e = self::editable('mensa_expenses', $b->id ?? null);
         if (!empty($e->isCancelled)) {
             self::bad('Una spesa annullata non si può modificare.');
         }
@@ -445,7 +464,7 @@ final class Mensa
     private static function deleteExpense(stdClass $b): array
     {
         self::config();
-        $e = self::existing('mensa_expenses', $b->id ?? null);
+        $e = self::editable('mensa_expenses', $b->id ?? null);
         if (empty($e->isCancelled)) {
             self::refund($e);
         }
@@ -576,7 +595,7 @@ final class Mensa
     private static function cancelMovement(stdClass $b, array $who): array
     {
         self::config();
-        $m = self::existing('mensa_movements', $b->id ?? null);
+        $m = self::editable('mensa_movements', $b->id ?? null);
         if (!empty($m->isCancelled)) {
             return ['changed' => false];
         }
@@ -590,11 +609,121 @@ final class Mensa
     private static function deleteMovement(stdClass $b): array
     {
         self::config();
-        $m = self::existing('mensa_movements', $b->id ?? null);
+        $m = self::editable('mensa_movements', $b->id ?? null);
         self::write([['op' => 'delete', 'c' => 'mensa_movements', 'id' => $b->id]]);
         if (empty($m->isCancelled)) {
             self::revertMovement($m);
         }
+        return [];
+    }
+
+    // --- Importazione dalla vecchia app ----------------------------------------
+    // Tre passi: begin toglie una eventuale importazione precedente, history copia spese e movimenti (a blocchi),
+    // finish imposta saldi e data di avvio. Si può ripetere finché il turno non registra qualcosa di suo.
+
+    private static function importBegin(): array
+    {
+        self::config();
+        self::importAllowed();
+        $writes = [];
+        foreach (['mensa_expenses', 'mensa_movements'] as $c) {
+            foreach (Store::loadCollection($c) as $row) {
+                if (empty($row['data']->imported)) {
+                    continue;
+                }
+                $writes[] = ['op' => 'delete', 'c' => $c, 'id' => $row['id']];
+                for ($i = 0; $i < (int) ($row['data']->receipts ?? 0); $i++) {
+                    $writes[] = ['op' => 'delete', 'c' => 'mensa_receipts', 'id' => $row['id'] . '_' . $i];
+                }
+            }
+        }
+        foreach (array_chunk($writes, 200) as $part) {
+            self::write($part);
+        }
+        return [];
+    }
+
+    private static function importAllowed(): void
+    {
+        foreach (['mensa_expenses', 'mensa_movements'] as $c) {
+            foreach (Store::loadCollection($c) as $row) {
+                if (empty($row['data']->imported) && empty($row['data']->isCancelled)) {
+                    self::bad('Il turno ha già registrato spese o movimenti in GESDI: importare adesso cancellerebbe i loro effetti sui saldi.');
+                }
+            }
+        }
+    }
+
+    private static function importHistory(stdClass $b): array
+    {
+        self::config();
+        self::importAllowed();
+        $audit = static fn(stdClass $d): array => empty($d->isCancelled) ? [] : [
+            'isCancelled' => true, 'cancelledBy' => self::text($d->cancelledBy ?? null, 120, ''), 'cancelledAt' => self::text($d->cancelledAt ?? null, 40, ''),
+        ];
+        $writes = [];
+        foreach (is_array($b->expenses ?? null) ? $b->expenses : [] as $e) {
+            $id = 'v_' . Store::checkId($e->id ?? null);
+            $splits = $people = [];
+            foreach ($e->splits ?? [] as $s) {
+                $splits[] = ['personId' => $s->personId, 'name' => self::personName($s->personId), 'amount' => self::money($s->amount ?? null)];
+            }
+            foreach ($e->participants ?? [] as $pid) {
+                $n = array_search($pid, self::SUBSTITUTES, true);
+                $people[] = ['personId' => $pid, 'name' => $n === false ? self::personName($pid) : 'Sostituzione ' . ($n + 1)];
+            }
+            $receipts = is_array($e->receipts ?? null) ? $e->receipts : [];
+            foreach ($receipts as $i => $img) {
+                $writes[] = ['op' => 'set', 'c' => 'mensa_receipts', 'id' => $id . '_' . $i, 'data' => ['image' => 'data:image/jpeg;base64,' . self::jpeg($img)]];
+            }
+            $writes[] = ['op' => 'set', 'c' => 'mensa_expenses', 'id' => $id, 'data' => [
+                'date' => self::date($e->date ?? null), 'amount' => self::money($e->amount ?? null), 'description' => self::text($e->description ?? null, 120, 'Spesa'),
+                'items' => array_values(array_map(static fn($t) => mb_substr((string) $t, 0, 120), array_filter($e->items ?? [], 'is_string'))),
+                'splits' => $splits, 'participants' => $people, 'fundAmount' => self::money($e->fundAmount ?? null, false), 'fundVouchers' => (int) ($e->fundVouchers ?? 0),
+                'receipts' => count($receipts), 'by' => self::text($e->by ?? null, 120, 'vecchia app'), 'byId' => '',
+                'createdAt' => self::text($e->createdAt ?? null, 40, (string) $e->date), 'imported' => true,
+            ] + $audit($e)];
+        }
+        foreach (is_array($b->movements ?? null) ? $b->movements : [] as $m) {
+            if (!in_array($m->type ?? null, ['DEPOSIT', 'WITHDRAWAL'], true)) {
+                self::bad('Tipo di movimento non valido.');
+            }
+            $writes[] = ['op' => 'set', 'c' => 'mensa_movements', 'id' => 'v_' . Store::checkId($m->id ?? null), 'data' => [
+                'date' => self::text($m->date ?? null, 40, ''), 'amount' => self::money($m->amount ?? null, false), 'type' => $m->type,
+                'description' => self::text($m->description ?? null, 160, 'Movimento'), 'by' => self::text($m->by ?? null, 120, 'vecchia app'), 'byId' => '', 'imported' => true,
+            ] + $audit($m)];
+        }
+        self::write($writes);
+        return [];
+    }
+
+    private static function importFinish(stdClass $b, array $who): array
+    {
+        self::config();
+        self::importAllowed();
+        $start = self::date($b->startDate ?? null);
+        $value = self::money($b->voucherValue ?? null);
+        $cash = self::money($b->cash ?? null, false);
+        $vouchers = $b->vouchers ?? null;
+        if (!is_int($vouchers) || abs($vouchers) > 10000) {
+            self::bad('Numero di buoni non valido.');
+        }
+        $writes = [];
+        foreach (is_array($b->cards ?? null) ? $b->cards : [] as $c) {
+            // Il saldo è quello alla data di avvio: da lì in poi si aggiunge il costo delle presenze.
+            $writes[] = ['op' => 'set', 'c' => 'mensa_cards', 'id' => Store::checkId($c->personId ?? null), 'data' => [
+                'name' => self::personName($c->personId), 'offset' => self::money($c->due ?? null, false),
+            ]];
+        }
+        $writes[] = ['op' => 'set', 'c' => 'mensa_movements', 'id' => 'v_saldo-iniziale', 'data' => [
+            'date' => self::now(), 'amount' => $cash, 'vouchers' => $vouchers, 'type' => 'ADJUST',
+            'description' => 'Saldo iniziale portato dalla vecchia app', 'by' => $who['name'], 'byId' => $who['id'], 'imported' => true,
+        ]];
+        $writes[] = ['op' => 'set', 'c' => 'mensa_settings', 'id' => 'config', 'data' => [
+            'voucherValue' => $value, 'values' => [(object) ['from' => '2000-01-01', 'value' => $value]], 'fundBalance' => $cash, 'fundVouchers' => $vouchers,
+        ]];
+        $writes[] = ['op' => 'update', 'c' => 'mensa_access', 'id' => (string) ShiftScope::shift(), 'data' => ['startDate' => $start]];
+        self::write($writes);
         return [];
     }
 

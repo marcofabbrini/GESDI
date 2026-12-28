@@ -457,6 +457,8 @@ export interface MensaExpense {
     by: string;
     byId: string;
     createdAt: string;
+    /** Portata dalla vecchia app: si consulta e basta, i saldi iniziali la comprendono già. */
+    imported?: boolean;
     isCancelled?: boolean;
     cancelledBy?: string;
     cancelledAt?: string;
@@ -478,6 +480,8 @@ export interface MensaMovement {
     description: string;
     by: string;
     byId: string;
+    /** Portata dalla vecchia app: si consulta e basta, i saldi iniziali la comprendono già. */
+    imported?: boolean;
     isCancelled?: boolean;
     cancelledBy?: string;
     cancelledAt?: string;

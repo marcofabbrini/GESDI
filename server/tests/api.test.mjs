@@ -882,6 +882,35 @@ await test('mensa: gli acquisti al bar della cassa del turno contano nel saldo c
     await b2.call('mensa.fund.adjust', { balance: 100, vouchers: 6 });
     assert.equal(await fund(b1), 112.5); assert.equal((await b1.query('mensa_settings'))[0].data.fundVouchers, 5); // 6 contati = 5 + 1 sostituzione; 112,50 meno 12,50 spesi al bar
 });
+await test('mensa: importazione dalla vecchia app', async () => {
+    const img = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(50)]).toString('base64');
+    const old = { id: 'e1', date: '2026-01-10', amount: 40, description: 'Vecchia', items: ['pane'], splits: [{ personId: 'mc1', amount: 14 }], fundAmount: 19, fundVouchers: 1, participants: ['mc1', 'sub_1'], by: 'Tizio', createdAt: '2026-01-10T10:00:00Z', receipts: [img] };
+    const mov = { id: 'm1', date: '2026-01-11T10:00:00Z', amount: -5, type: 'WITHDRAWAL', description: 'Prelievo', by: 'Tizio' };
+    const open = { startDate: today, voucherValue: 7, cash: -23.94, vouchers: 20, cards: [{ personId: 'mc1', due: 273 }] };
+    // solo il Super Admin, e solo nel proprio turno: si prova con un Super Admin del turno C
+    for (const op of ['begin', 'history', 'finish']) assert.equal((await c1.call('mensa.import.' + op, open)).status, 403);
+    await mSuper.commit([set('staff', 'mcs', { name: 'Capo Ci', username: 'mcs', password: 'mcspw', role: 'super-admin', shift: 'c' })]);
+    const cs = await loginAs('mcs', 'mcspw');
+    assert.equal((await cs.call('mensa.import.history', { expenses: [{ ...old, splits: [{ personId: 'mb1', amount: 1 }] }] })).status, 422); // altro turno
+    for (let i = 0; i < 2; i++) { // ripetibile, senza doppioni
+        assert.equal((await cs.call('mensa.import.begin')).status, 200);
+        const h = await cs.call('mensa.import.history', { expenses: [old], movements: [mov] }); assert.equal(h.status, 200, h.message);
+        const f = await cs.call('mensa.import.finish', open); assert.equal(f.status, 200, f.message);
+    }
+    assert.equal(await fund(c1), -23.94); assert.equal(await cardOf(c1, 'mc1'), 273);
+    assert.equal((await c1.query('mensa_settings'))[0].data.fundVouchers, 20);
+    assert.equal((await c1.query('mensa_expenses')).length, 1); assert.equal((await c1.query('mensa_movements')).length, 2);
+    assert.equal((await c1.call('getDoc', { c: 'mensa_receipts', id: 'v_e1_0' })).exists, true);
+    assert.deepEqual((await b1.query('mensa_expenses')).filter(x => x.id === 'v_e1'), []);
+    // lo storico non si tocca
+    for (const [op, id] of [['expense.cancel', 'v_e1'], ['expense.update', 'v_e1'], ['expense.delete', 'v_e1'], ['movement.cancel', 'v_m1'], ['movement.delete', 'v_saldo-iniziale']])
+        assert.equal((await cs.call('mensa.' + op, { id, date: today, amount: 1 })).status, 422, op);
+    assert.equal(await fund(c1), -23.94);
+    // appena il turno registra qualcosa, non si importa più
+    await c1.call('mensa.movement.add', { type: 'DEPOSIT', amount: 5 });
+    for (const op of ['begin', 'finish']) assert.equal((await cs.call('mensa.import.' + op, open)).status, 422);
+    assert.equal(await fund(c1), -18.94);
+});
 await test('mensa: spegnerla nasconde i dati senza cancellarli', async () => {
     const before = await fund(b1);
     await mSuper.call('mensa.access.set', { shift: 'b', active: false }); assert.deepEqual(await b1.query('mensa_settings'), []);
