@@ -748,7 +748,7 @@ const [b1, b2, bAdm, c1, a1] = await Promise.all([loginAs('mb1', 'mb1pw'), login
 const today = new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
 const MENSA = ['mensa_settings', 'mensa_cards', 'mensa_expenses', 'mensa_receipts', 'mensa_movements'];
 const fund = async (c) => (await c.query('mensa_settings'))[0]?.data.fundBalance;
-const cardOf = async (c, id) => (await c.query('mensa_cards')).find(x => x.id === id)?.data.vouchers;
+const cardOf = async (c, id) => (await c.query('mensa_cards')).find(x => x.id === id)?.data.offset;
 
 await test('mensa: spenta finché il turno non la chiede e il Super Admin non la attiva', async () => {
     assert.equal((await b1.call('mensa.movement.add', { type: 'DEPOSIT', amount: 5 })).error, 'mensa-inactive');
@@ -765,7 +765,7 @@ await test('mensa: nessun altro turno legge i dati, nemmeno admin e Super Admin,
     await mSuper.call('mensa.access.set', { shift: 'c', active: true });
     await mSuper.call('mensa.access.set', { shift: 'a', active: true });
     const img = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(50)]).toString('base64');
-    const e = await b1.call('mensa.expense.add', { date: today, amount: 20, description: 'spesa-b', splits: [{ personId: 'mb1', vouchers: 2 }], participants: ['mb1', 'sub_1'], receipts: [img] });
+    const e = await b1.call('mensa.expense.add', { date: today, amount: 20, description: 'spesa-b', splits: [{ personId: 'mb1', amount: 14 }], participants: ['mb1', 'sub_1'], receipts: [img] });
     assert.equal(e.status, 200, e.message);
     for (const c of [c1, a1, mSuper]) {
         for (const col of MENSA) {
@@ -777,7 +777,7 @@ await test('mensa: nessun altro turno legge i dati, nemmeno admin e Super Admin,
         assert.equal((await c.call('getDoc', { c: 'mensa_expenses@b', id: e.id })).status, 422);
         assert.equal((await c.call('getQuery', { collection: 'mensa_expenses@b' })).status, 422);
         assert.equal((await c.call('mensa.expense.cancel', { id: e.id })).status, 404);
-        assert.equal((await c.call('mensa.expense.add', { date: today, amount: 5, splits: [{ personId: 'mb1', vouchers: 1 }] })).status, 422);
+        assert.equal((await c.call('mensa.expense.add', { date: today, amount: 5, splits: [{ personId: 'mb1', amount: 5 }] })).status, 422);
     }
     assert.equal((await b2.query('mensa_expenses')).length, 1); // i colleghi del turno sì
     assert.equal((await b2.call('getDoc', { c: 'mensa_receipts', id: `${e.id}_0` })).exists, true);
@@ -809,8 +809,8 @@ await test('turno: lo cambia solo il Super Admin, e non si aggira con password o
 });
 await test('mensa: conti di spese, annulli, correzioni e cassa', async () => {
     assert.equal(await fund(b1), 50); assert.equal(await cardOf(b1, 'mb1'), 0);
-    const e = await b1.call('mensa.expense.add', { date: today, amount: 40.5, splits: [{ personId: 'mb1', vouchers: 2 }, { personId: 'TESSERA_TURNO', vouchers: 3 }] });
-    assert.equal(await fund(b1), 44.5); assert.equal(await cardOf(b1, 'mb1'), -2); assert.equal(await cardOf(b1, 'TESSERA_TURNO'), -3);
+    const e = await b1.call('mensa.expense.add', { date: today, amount: 40.5, splits: [{ personId: 'mb1', amount: 14.5 }, { personId: 'TESSERA_TURNO', amount: 20.5 }] });
+    assert.equal(await fund(b1), 44.5); assert.equal(await cardOf(b1, 'mb1'), -14.5); assert.equal(await cardOf(b1, 'TESSERA_TURNO'), -20.5);
     assert.equal((await b1.call('mensa.expense.update', { id: e.id, date: today, amount: 45.5 })).status, 403);
     assert.equal((await b2.call('mensa.expense.update', { id: e.id, date: today, amount: 45.5 })).status, 200);
     assert.equal(await fund(b1), 39.5);
@@ -820,12 +820,12 @@ await test('mensa: conti di spese, annulli, correzioni e cassa', async () => {
     assert.equal(await fund(b1), 50); assert.equal(await cardOf(b1, 'mb1'), 0);
     assert.equal((await b2.call('mensa.expense.delete', { id: e.id })).status, 403);
     assert.equal((await bAdm.call('mensa.expense.delete', { id: e.id })).status, 200); assert.equal(await fund(b1), 50);
-    // eccedenza dei buoni: va in cassa
-    const x = await b1.call('mensa.expense.add', { date: today, amount: 10, splits: [{ personId: 'mb1', vouchers: 2 }] });
-    assert.equal(await fund(b1), 54); await bAdm.call('mensa.expense.delete', { id: x.id }); assert.equal(await fund(b1), 50);
+    // pagata per intero da una persona: la cassa non si muove
+    const x = await b1.call('mensa.expense.add', { date: today, amount: 10, splits: [{ personId: 'mb1', amount: 10 }] });
+    assert.equal(await fund(b1), 50); assert.equal(await cardOf(b1, 'mb1'), -10); await bAdm.call('mensa.expense.delete', { id: x.id }); assert.equal(await cardOf(b1, 'mb1'), 0);
     await b2.call('mensa.fund.adjust', { balance: 47.25 }); assert.equal(await fund(b1), 47.25);
     assert.equal((await b2.query('mensa_movements')).filter(m => m.data.type === 'ADJUST').length, 1);
-    for (const bad of [{ amount: -5 }, { amount: 'x' }, { amount: 5, splits: [{ personId: 'mb1', vouchers: 9 }] }, { amount: 5, splits: [{ personId: 'mc1', vouchers: 1 }] }, { amount: 5, date: '2026-02-31' }, { amount: 5, receipts: ['aGVsbG8='] }])
+    for (const bad of [{ amount: -5 }, { amount: 'x' }, { amount: 5, splits: [{ personId: 'mb1', amount: 5.01 }] }, { amount: 5, splits: [{ personId: 'mb1', amount: 0 }] }, { amount: 5, splits: [{ personId: 'mb1', amount: 1 }, { personId: 'mb1', amount: 1 }] }, { amount: 5, splits: [{ personId: 'mc1', amount: 1 }] }, { amount: 50, fundVouchers: 1 }, { amount: 5, date: '2026-02-31' }, { amount: 5, receipts: ['aGVsbG8='] }])
         assert.equal((await b1.call('mensa.expense.add', { date: today, ...bad })).status, 422, JSON.stringify(bad));
 });
 await test('mensa: versamenti contemporanei non si perdono', async () => {
@@ -833,34 +833,42 @@ await test('mensa: versamenti contemporanei non si perdono', async () => {
     const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => [b1, b2, bAdm][i % 3].call('mensa.movement.add', { type: 'DEPOSIT', amount: 1 })));
     assert.ok(rs.every(r => r.status === 200)); assert.equal(await fund(b1), before + 12);
 });
-await test('mensa: il saldo buoni segue le presenze del turnario', async () => {
+await test('mensa: quanto si deve segue le presenze del turnario', async () => {
     const rec = (details) => b1.commit([set('attendance', `${today}_TB`, { id: `${today}_TB`, date: today, tillId: 'TB', presentStaffIds: Object.keys(details), attendanceDetails: details })]);
     await rec({ mb1: 'present', mb2: 'rest', sub_1: 'present' });
-    await b2.call('mensa.card', { personId: 'mb1', vouchers: 10 });
-    assert.equal(await cardOf(b1, 'mb1'), 9); // 9 + 1 presenza = 10 disponibili
-    await b2.call('mensa.card', { personId: 'TESSERA_TURNO', vouchers: 4 }); assert.equal(await cardOf(b1, 'TESSERA_TURNO'), 3);
-    await b2.call('mensa.card', { personId: 'mb2', vouchers: 4 }); assert.equal(await cardOf(b1, 'mb2'), 4); // riposo: nessun buono
+    await b2.call('mensa.card', { personId: 'mb1', due: 70 });
+    assert.equal(await cardOf(b1, 'mb1'), 63); // 63 + una presenza da 7 = 70 da versare
+    await b2.call('mensa.card', { personId: 'TESSERA_TURNO', due: 28 }); assert.equal(await cardOf(b1, 'TESSERA_TURNO'), 21);
+    await b2.call('mensa.card', { personId: 'mb2', due: 28 }); assert.equal(await cardOf(b1, 'mb2'), 28); // riposo: non paga
 });
 await test('mensa: a fine mese si paga in buoni o contanti, con traccia e annullo', async () => {
-    await b2.call('mensa.card', { personId: 'mb1', vouchers: 8 });
+    await b2.call('mensa.card', { personId: 'mb1', due: 56 });
     const month = today.slice(0, 7), cash = await fund(b1), card = await cardOf(b1, 'mb1');
     const cfg = async () => (await b1.query('mensa_settings'))[0].data;
     const v0 = (await cfg()).fundVouchers ?? 0;
-    const pay = d => b1.call('mensa.payment.add', { personId: 'mb1', month, vouchers: 3, cashQuotas: 2, ...d });
-    for (const bad of [{ vouchers: 0, cashQuotas: 0 }, { vouchers: -1 }, { cashQuotas: 1.5 }, { month: '2999-01' }, { month: '2026-13' }, { personId: 'mc1' }]) assert.equal((await pay(bad)).status, 422, JSON.stringify(bad));
+    const pay = d => b1.call('mensa.payment.add', { personId: 'mb1', month, vouchers: 3, cash: 14, ...d });
+    for (const bad of [{ vouchers: 0, cash: 0 }, { vouchers: -1 }, { cash: -3 }, { vouchers: 0, cash: 56.01 }, { month: '2999-01' }, { month: '2026-13' }, { personId: 'mc1' }]) assert.equal((await pay(bad)).status, 422, JSON.stringify(bad));
     assert.equal((await pay({})).status, 200);
-    assert.equal((await pay({})).status, 422); // ne restano 3: un secondo invio uguale non passa
+    assert.equal((await pay({})).status, 422); // restano 21 €: un secondo invio uguale non passa
     const value = (await cfg()).voucherValue;
-    assert.equal(await fund(b1), cash + 2 * value); assert.equal((await cfg()).fundVouchers, v0 + 3); assert.equal(await cardOf(b1, 'mb1'), card - 5);
+    assert.equal(await fund(b1), cash + 14); assert.equal((await cfg()).fundVouchers, v0 + 3); assert.equal(await cardOf(b1, 'mb1'), card - 35);
     const m = (await b1.query('mensa_movements')).find(x => x.data.type === 'PAYMENT');
     assert.equal(m.data.by.length > 0, true); assert.equal(m.data.month, month);
     // i buoni lasciati in cassa pagano una spesa, ma non più di quanti ce ne sono
-    const buy = n => b1.call('mensa.expense.add', { date: today, amount: n * value, splits: [{ personId: 'CASSA_TURNO', vouchers: n }] });
+    const buy = n => b1.call('mensa.expense.add', { date: today, amount: n * value, fundVouchers: n });
     assert.equal((await buy(v0 + 4)).status, 422);
-    const e = await buy(2); assert.equal(e.status, 200); assert.equal((await cfg()).fundVouchers, v0 + 1); assert.equal(await fund(b1), cash + 2 * value);
+    const e = await buy(2); assert.equal(e.status, 200); assert.equal((await cfg()).fundVouchers, v0 + 1); assert.equal(await fund(b1), cash + 14);
     await b1.call('mensa.expense.cancel', { id: e.id }); assert.equal((await cfg()).fundVouchers, v0 + 3);
     await b2.call('mensa.movement.cancel', { id: m.id }); await b2.call('mensa.movement.cancel', { id: m.id });
     assert.equal(await fund(b1), cash); assert.equal((await cfg()).fundVouchers, v0); assert.equal(await cardOf(b1, 'mb1'), card);
+});
+await test('mensa: cambiare il valore del buono non tocca le presenze passate', async () => {
+    const y = new Date(Date.now() - 26 * 3600e3).toISOString().slice(0, 10);
+    await b2.call('mensa.settings', { voucherValue: 8 });
+    await b2.call('mensa.settings', { voucherValue: 9 });
+    const s = (await b1.query('mensa_settings'))[0].data;
+    assert.equal(s.voucherValue, 9); assert.deepEqual(s.values.map(v => v.value), [7, 9]); assert.ok(s.values[0].from < y);
+    await b2.call('mensa.card', { personId: 'mb1', due: 20 }); assert.equal(await cardOf(b1, 'mb1'), 11); // la presenza di oggi ne costa 9
 });
 await test('mensa: gli acquisti al bar della cassa del turno contano nel saldo contato', async () => {
     const till = (await b1.query('staff')).find(s => s.data.username === 'cassab' || s.data.name === 'cassab').id;

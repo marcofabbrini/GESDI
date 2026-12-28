@@ -219,9 +219,10 @@ sono per sede; il logo e i colori sono ancora quelli comuni.
 - **Turno delle persone:** lo cambia solo il Super Admin. Gli altri admin creano persone solo nel proprio turno e non
   possono reimpostare la password di chi è in un altro turno.
 - **Attivazione:** la mensa di un turno parte spenta. Una persona del turno la chiede dalla sezione Mensa, il Super Admin la approva.
-- **Quote:** ogni presenza nel turnario dal giorno di attivazione vale una quota da un buono. Si versa mettendo un buono
-  in una spesa oppure pagando a fine mese, in buoni o in contanti (*Mensa → Fine mese*). Ogni pagamento resta tra i
-  movimenti con chi l'ha registrato. Se una presenza viene corretta il conto segue; le spese già registrate non cambiano.
+- **Conto di ognuno:** ogni presenza nel turnario dal giorno di attivazione costa un buono. Si paga facendo la spesa
+  (si indica chi ha pagato e quanto, la differenza la mette la cassa turno) oppure a fine mese, in buoni o in contanti
+  (*Mensa → Fine mese*). Ogni pagamento resta tra i movimenti con chi l'ha registrato. Se una presenza viene corretta il
+  conto segue; le spese già registrate non cambiano.
 - **Cassa turno:** contiene contanti e buoni. Gli acquisti al bar fatti con l'utente "Cassa" del turno si scalano da soli
   dal giorno di attivazione.
 - **Sedi con strumenti già configurati:** la mensa va accesa in *Admin → Sedi*, non compare da sola.

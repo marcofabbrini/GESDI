@@ -431,10 +431,14 @@ export interface MensaAccess {
 }
 
 /** Cassa turno: contanti (al lordo degli acquisti al bar, vedi barPurchases) e buoni lasciati dalle persone. */
-export interface MensaSettings { voucherValue: number; fundBalance: number; fundVouchers: number }
+export interface MensaSettings {
+    voucherValue: number; fundBalance: number; fundVouchers: number;
+    /** Valori del buono nel tempo, dal più vecchio: ogni presenza costa quello del suo giorno. */
+    values?: { from: string; value: number }[];
+}
 
-/** `vouchers` va sommato alle presenze del turnario: vedi quotasDue in utils/mensa.ts */
-export interface MensaCard { name: string; vouchers: number }
+/** `offset` (euro) va sommato al costo delle presenze del turnario: vedi amountDue in utils/mensa.ts */
+export interface MensaCard { name: string; offset: number }
 
 export interface MensaExpense {
     id: string;
@@ -442,10 +446,12 @@ export interface MensaExpense {
     amount: number;
     description: string;
     items: string[];
-    splits: { personId: string; name: string; vouchers: number; amount: number }[];
+    /** Chi ha pagato e quanto, in buoni o contanti. */
+    splits: { personId: string; name: string; amount: number }[];
     participants: { personId: string; name: string }[];
-    /** Positivo: pagato dalla cassa turno. Negativo: eccedenza dei buoni versata in cassa. */
+    /** Differenza pagata dalla cassa turno: contanti e buoni. */
     fundAmount: number;
+    fundVouchers: number;
     /** Numero di foto dello scontrino. */
     receipts: number;
     by: string;
@@ -467,7 +473,8 @@ export interface MensaMovement {
     /** Solo per i pagamenti di fine mese. */
     personId?: string;
     month?: string;
-    cashQuotas?: number;
+    /** Valore in euro di buoni e contanti insieme. */
+    total?: number;
     description: string;
     by: string;
     byId: string;

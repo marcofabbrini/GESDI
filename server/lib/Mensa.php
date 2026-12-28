@@ -9,11 +9,11 @@ declare(strict_types=1);
  * ogni azione aggiorna movimento e saldi nella stessa transazione, quindi due dispositivi che
  * agiscono insieme non possono contare due volte la stessa cosa.
  *
- * Ogni presenza nel turnario è una quota da un buono: si versa mettendo un buono in una spesa oppure pagando
- * a fine mese, in buoni o in contanti. La cassa turno contiene quindi contanti e buoni.
+ * Ogni presenza nel turnario costa il valore di un buono. Una persona versa pagando (in buoni o in contanti, non
+ * importa) una parte di una spesa, oppure a fine mese lasciando buoni o contanti in cassa turno.
  *
- * Raccolte: mensa_settings/config {voucherValue, fundBalance, fundVouchers}, mensa_cards/{persona} {name, vouchers}
- * (quote da versare = vouchers + presenze nel turnario dalla data di avvio), mensa_expenses, mensa_receipts/{spesa_n} {image}, mensa_movements.
+ * Raccolte: mensa_settings/config {voucherValue, values, fundBalance, fundVouchers}, mensa_cards/{persona} {name, offset}
+ * (da versare in euro = offset + costo delle presenze dalla data di avvio), mensa_expenses, mensa_receipts/{spesa_n} {image}, mensa_movements.
  *
  * La mensa di ogni turno parte spenta: una persona del turno la chiede, il Super Admin la attiva
  * (mensa_access/{turno} {status: requested|active|off}). Attivarla non dà accesso ai dati degli altri turni.
@@ -23,11 +23,8 @@ declare(strict_types=1);
 final class Mensa
 {
     private const TESSERA = 'TESSERA_TURNO';
-    /** Nelle spese: buoni presi da quelli in cassa turno. */
-    private const FUND = 'CASSA_TURNO';
-    /** Righe "Sostituzione" del turnario: i loro buoni vanno sulla Tessera Turno. */
+    /** Righe "Sostituzione" del turnario: hanno un conto unico, TESSERA. */
     private const SUBSTITUTES = ['sub_1', 'sub_2', 'sub_3'];
-    private const MAX_VOUCHERS = 8;
     private const MAX_RECEIPTS = 6;
     private const MAX_RECEIPT_BYTES = 1000000;
 
@@ -168,15 +165,12 @@ final class Mensa
         }
     }
 
-    private static function moveVouchers(string $personId, string $name, int $delta): void
+    /** Cambia quanto deve ancora versare una persona (in euro). */
+    private static function moveDue(string $personId, string $name, float $delta): void
     {
-        if ($personId === self::FUND) {
-            self::moveFundVouchers($delta);
-            return;
-        }
         $doc = Store::loadDoc('mensa_cards', $personId, true);
         self::write([['op' => 'set', 'c' => 'mensa_cards', 'id' => $personId, 'merge' => true, 'data' => [
-            'name' => $name, 'vouchers' => (int) ($doc['data']->vouchers ?? 0) + $delta,
+            'name' => $name, 'offset' => round((float) ($doc['data']->offset ?? 0) + $delta, 2),
         ]]]);
     }
 
@@ -279,18 +273,32 @@ final class Mensa
     /** Stati che valgono come presenza: gli stessi usati per la quota acqua del bar. */
     private const PRESENT = ['present', 'substitution', 'sub1', 'sub2', 'sub3'];
 
+    /** Valore del buono in un certo giorno: cambiarlo non tocca le presenze già passate. */
+    private static function valueOn(stdClass $cfg, string $day): float
+    {
+        $value = null;
+        foreach (is_array($cfg->values ?? null) ? $cfg->values : [] as $v) {
+            if ($value === null || $v->from <= $day) {
+                $value = (float) $v->value;
+            }
+        }
+        return $value ?? (float) ($cfg->voucherValue ?? 7);
+    }
+
     /**
-     * Buoni maturati dalla data di avvio: uno per ogni presenza nel turnario. Non si salvano da nessuna parte,
-     * quindi una correzione delle presenze aggiorna da sola il saldo. Le righe "Sostituzione" valgono per la Tessera Turno.
+     * Costo delle presenze dalla data di avvio. Non si salva da nessuna parte, quindi una correzione del turnario
+     * aggiorna da sola il conto. Le righe "Sostituzione" hanno un conto unico.
      */
-    private static function earned(string $personId): int
+    private static function presenceCost(string $personId): float
     {
         $shift = (string) ShiftScope::shift();
         $start = (string) (Store::loadDoc('mensa_access', $shift)['data']->startDate ?? '9999');
-        $n = 0;
+        $cfg = self::config();
+        $sum = 0.0;
         foreach (Store::loadCollection('attendance') as $row) {
             $rec = $row['data'];
-            if (($rec->tillId ?? '') !== 'T' . strtoupper($shift) || (string) ($rec->date ?? '') < $start) {
+            $day = (string) ($rec->date ?? '');
+            if (($rec->tillId ?? '') !== 'T' . strtoupper($shift) || $day < $start) {
                 continue;
             }
             foreach ($personId === self::TESSERA ? self::SUBSTITUTES : [$personId] as $id) {
@@ -298,10 +306,10 @@ final class Mensa
                 $here = $status !== null
                     ? in_array($status, self::PRESENT, true)
                     : in_array($id, (array) ($rec->presentStaffIds ?? []), true);
-                $n += $here ? 1 : 0;
+                $sum += $here ? self::valueOn($cfg, $day) : 0;
             }
         }
-        return $n;
+        return round($sum, 2);
     }
 
     // --- Spese ---------------------------------------------------------------
@@ -309,34 +317,40 @@ final class Mensa
     private static function addExpense(stdClass $b, array $who): array
     {
         $cfg = self::config();
-        $value = (float) ($cfg->voucherValue ?? 7);
         $amount = self::money($b->amount ?? null);
         $date = self::date($b->date ?? null);
 
+        // Chi ha pagato e quanto; la differenza la mette la cassa turno, in contanti o con i buoni che contiene.
         $splits = [];
-        $covered = 0.0;
+        $rest = $amount;
         foreach (is_array($b->splits ?? null) ? $b->splits : [] as $s) {
-            $n = $s->vouchers ?? null;
             $pid = Store::checkId($s->personId ?? null);
-            if (!is_int($n) || $n < 1 || $n > self::MAX_VOUCHERS || isset($splits[$pid])) {
-                self::bad('Buoni non validi: da 1 a ' . self::MAX_VOUCHERS . ' per persona.');
+            if (isset($splits[$pid])) {
+                self::bad('La stessa persona compare due volte tra chi ha pagato.');
             }
-            $euro = round($n * $value, 2);
-            if ($pid === self::FUND && $n > (int) ($cfg->fundVouchers ?? 0)) {
-                self::bad('In cassa turno non ci sono abbastanza buoni.');
-            }
-            $splits[$pid] = (object) ['personId' => $pid, 'name' => $pid === self::FUND ? 'Buoni in cassa turno' : self::personName($pid), 'vouchers' => $n, 'amount' => $euro];
-            $covered += $euro;
+            $paid = self::money($s->amount ?? null);
+            $splits[$pid] = (object) ['personId' => $pid, 'name' => self::personName($pid), 'amount' => $paid];
+            $rest = round($rest - $paid, 2);
+        }
+        if ($rest < 0) {
+            self::bad('Le persone risultano aver pagato più del totale della spesa.');
+        }
+        $fundVouchers = $b->fundVouchers ?? 0;
+        if (!is_int($fundVouchers) || $fundVouchers < 0 || $fundVouchers > (int) ($cfg->fundVouchers ?? 0)) {
+            self::bad('In cassa turno non ci sono abbastanza buoni.');
+        }
+        $rest = round($rest - $fundVouchers * (float) ($cfg->voucherValue ?? 7), 2);
+        if ($rest < 0) {
+            self::bad('I buoni presi dalla cassa superano la differenza da pagare.');
         }
 
-        // Chi è a tavola: tutti i presenti del turnario, anche se non mettono buoni.
+        // Chi è a tavola: tutti i presenti del turnario, anche se non pagano adesso.
         $people = [];
         foreach (array_slice(is_array($b->participants ?? null) ? $b->participants : [], 0, 60) as $pid) {
             $pid = Store::checkId($pid);
             $n = array_search($pid, self::SUBSTITUTES, true);
             $people[$pid] = (object) ['personId' => $pid, 'name' => $n === false ? self::personName($pid) : 'Sostituzione ' . ($n + 1)];
         }
-        $rest = round($amount - $covered, 2); // positivo: lo paga la cassa; negativo: l'eccedenza va in cassa
 
         $receipts = is_array($b->receipts ?? null) ? $b->receipts : [];
         if (count($receipts) > self::MAX_RECEIPTS) {
@@ -356,24 +370,26 @@ final class Mensa
         }
         $writes[] = ['op' => 'set', 'c' => 'mensa_expenses', 'id' => $id, 'data' => [
             'date' => $date, 'amount' => $amount, 'description' => self::text($b->description ?? null, 120, 'Spesa generica'),
-            'items' => $items, 'splits' => array_values($splits), 'participants' => array_values($people), 'fundAmount' => $rest, 'receipts' => count($receipts),
+            'items' => $items, 'splits' => array_values($splits), 'participants' => array_values($people), 'fundAmount' => $rest, 'fundVouchers' => $fundVouchers, 'receipts' => count($receipts),
             'by' => $who['name'], 'byId' => $who['id'], 'createdAt' => self::now(),
         ]];
         self::write($writes);
         foreach ($splits as $pid => $s) {
-            self::moveVouchers((string) $pid, $s->name, -$s->vouchers);
+            self::moveDue((string) $pid, $s->name, -$s->amount);
         }
         self::moveFund(-$rest);
+        self::moveFundVouchers(-$fundVouchers);
         return ['id' => $id];
     }
 
-    /** Restituisce buoni e contanti di una spesa. */
+    /** Toglie una spesa dai conti di chi l'ha pagata e della cassa. */
     private static function refund(stdClass $e): void
     {
         foreach ($e->splits ?? [] as $s) {
-            self::moveVouchers((string) $s->personId, (string) $s->name, (int) $s->vouchers);
+            self::moveDue((string) $s->personId, (string) $s->name, (float) $s->amount);
         }
         self::moveFund((float) ($e->fundAmount ?? 0));
+        self::moveFundVouchers((int) ($e->fundVouchers ?? 0));
     }
 
     private static function cancelExpense(stdClass $b, array $who): array
@@ -390,7 +406,7 @@ final class Mensa
         return ['changed' => true];
     }
 
-    /** Corregge data, descrizione e importo: la differenza va sulla cassa turno, i buoni non cambiano. */
+    /** Corregge data, descrizione e importo: la differenza va sulla cassa turno, quanto hanno pagato le persone non cambia. */
     private static function updateExpense(stdClass $b): array
     {
         self::config();
@@ -448,16 +464,16 @@ final class Mensa
     }
 
     /**
-     * Pagamento di fine mese: una persona salda le sue quote lasciando in cassa buoni, contanti o un po' e un po'.
-     * Resta tra i movimenti; annullandolo le quote tornano da pagare.
+     * Pagamento di fine mese: una persona salda il suo conto lasciando in cassa buoni, contanti o un po' e un po'.
+     * Resta tra i movimenti; annullandolo la somma torna da pagare.
      */
     private static function addPayment(stdClass $b, array $who): array
     {
         $value = (float) (self::config()->voucherValue ?? 7);
         $vouchers = $b->vouchers ?? 0;
-        $cash = $b->cashQuotas ?? 0;
-        if (!is_int($vouchers) || !is_int($cash) || $vouchers < 0 || $cash < 0 || $vouchers + $cash < 1 || $vouchers + $cash > 200) {
-            self::bad('Indica quanti buoni o quante quote in contanti vengono pagati.');
+        $cash = ($b->cash ?? 0) == 0 ? 0.0 : self::money($b->cash);
+        if (!is_int($vouchers) || $vouchers < 0 || $vouchers > 200 || ($vouchers === 0 && $cash === 0.0)) {
+            self::bad('Indica quanti buoni o quanti contanti vengono pagati.');
         }
         $month = $b->month ?? null;
         if (!is_string($month) || !preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $month)
@@ -467,20 +483,22 @@ final class Mensa
         $id = Store::checkId($b->personId ?? null);
         $name = self::personName($id, true);
         // Evita il doppio pagamento, anche da due dispositivi insieme (la riga delle impostazioni è bloccata).
-        $due = (int) (Store::loadDoc('mensa_cards', $id, true)['data']->vouchers ?? 0) + self::earned($id);
-        if ($vouchers + $cash > $due) {
-            self::bad($due > 0 ? 'Il pagamento supera le quote ancora da versare (' . $due . ').' : 'Questa persona non ha quote da versare.');
+        // Un buono non si divide: l'ultimo può superare di poco il dovuto e resta in credito.
+        $total = round($vouchers * $value + $cash, 2);
+        $due = round((float) (Store::loadDoc('mensa_cards', $id, true)['data']->offset ?? 0) + self::presenceCost($id), 2);
+        $over = round($total - $due, 2);
+        if ($due <= 0 || $over > ($vouchers > 0 ? $value - 0.01 : 0)) {
+            self::bad($due > 0 ? 'Il pagamento supera quanto resta da versare (' . number_format($due, 2, ',', '') . ' €).' : 'Questa persona non ha niente da versare.');
         }
-        $amount = round($cash * $value, 2);
         self::write([['op' => 'set', 'c' => 'mensa_movements', 'id' => self::newId(), 'data' => [
-            'date' => self::now(), 'amount' => $amount, 'type' => 'PAYMENT',
+            'date' => self::now(), 'amount' => $cash, 'type' => 'PAYMENT',
             'description' => 'Mensa ' . substr($month, 5) . '/' . substr($month, 0, 4) . ': ' . $name,
-            'personId' => $id, 'month' => $month, 'vouchers' => $vouchers, 'cashQuotas' => $cash,
+            'personId' => $id, 'month' => $month, 'vouchers' => $vouchers, 'total' => $total,
             'by' => $who['name'], 'byId' => $who['id'],
         ]]]);
-        self::moveVouchers($id, $name, -($vouchers + $cash));
+        self::moveDue($id, $name, -$total);
         self::moveFundVouchers($vouchers);
-        self::moveFund($amount);
+        self::moveFund($cash);
         return [];
     }
 
@@ -490,13 +508,13 @@ final class Mensa
         self::moveFund(-(float) $m->amount);
         self::moveFundVouchers(-(int) ($m->vouchers ?? 0));
         if ($m->type === 'PAYMENT') {
-            self::moveVouchers((string) $m->personId, self::personName($m->personId, true), (int) $m->vouchers + (int) $m->cashQuotas);
+            self::moveDue((string) $m->personId, self::personName($m->personId, true), (float) $m->total);
         }
     }
 
     /**
      * Acquisti al bar fatti con l'utente "Cassa" del turno dalla data di avvio: li paga la cassa turno.
-     * Come i buoni si ricavano dai dati del bar, quindi uno scontrino corretto o annullato aggiorna da solo il saldo.
+     * Come le presenze si ricavano dai dati del bar, quindi uno scontrino corretto o annullato aggiorna da solo il saldo.
      */
     private static function barSpent(): float
     {
@@ -564,26 +582,29 @@ final class Mensa
 
     // --- Impostazioni e tessere ----------------------------------------------
 
+    /** Valore del buono: vale dalle presenze di oggi in poi. */
     private static function saveSettings(stdClass $b): array
     {
-        self::config();
+        $cfg = self::config();
+        $value = self::money($b->voucherValue ?? null);
+        $today = (new DateTimeImmutable('now', new DateTimeZone('Europe/Rome')))->format('Y-m-d');
+        $values = is_array($cfg->values ?? null) && $cfg->values !== []
+            ? array_values(array_filter($cfg->values, static fn($v) => $v->from !== $today))
+            : [(object) ['from' => '2000-01-01', 'value' => (float) ($cfg->voucherValue ?? 7)]];
+        $values[] = (object) ['from' => $today, 'value' => $value];
         self::write([['op' => 'update', 'c' => 'mensa_settings', 'id' => 'config', 'data' => [
-            'voucherValue' => self::money($b->voucherValue ?? null),
+            'voucherValue' => $value, 'values' => $values,
         ]]]);
         return [];
     }
 
-    /** Imposta quante quote deve ancora versare una persona (es. arretrati della vecchia app). */
+    /** Imposta quanto deve ancora versare una persona, in euro (es. arretrati della vecchia app). Negativo: è in credito. */
     private static function saveCard(stdClass $b): array
     {
         self::config();
-        $n = $b->vouchers ?? null;
         $id = Store::checkId($b->personId ?? null);
-        if (!is_int($n) || abs($n) > 10000 ) {
-            self::bad('Saldo buoni non valido.');
-        }
         self::write([['op' => 'set', 'c' => 'mensa_cards', 'id' => $id, 'merge' => true, 'data' => [
-            'name' => self::personName($id, true), 'vouchers' => $n - self::earned($id),
+            'name' => self::personName($id, true), 'offset' => round(self::money($b->due ?? null, false) - self::presenceCost($id), 2),
         ]]]);
         return [];
     }

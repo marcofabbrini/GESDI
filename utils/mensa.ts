@@ -1,11 +1,9 @@
-import type { AttendanceRecord, AttendanceStatus, MensaCard, MensaExpense, MensaMovement, Order, Shift, StaffMember } from '../types';
+import type { AttendanceRecord, AttendanceStatus, MensaCard, MensaExpense, MensaMovement, MensaSettings, Order, Shift, StaffMember } from '../types';
 import { VVF_GRADES } from '../constants';
 import { isCashbox } from './staff';
 
 /** Voce unica per le righe "Sostituzione" del turnario. */
 export const SOSTITUZIONI = 'TESSERA_TURNO';
-/** Nelle spese: buoni presi da quelli lasciati in cassa turno. */
-export const CASSA_TURNO = 'CASSA_TURNO';
 const SUBSTITUTES = ['sub_1', 'sub_2', 'sub_3'];
 /** Stati che valgono come presenza. Stesso elenco sul server: Mensa::PRESENT. */
 const PRESENT: AttendanceStatus[] = ['present', 'substitution', 'sub1', 'sub2', 'sub3'];
@@ -47,21 +45,31 @@ export const presentPeople = (rec: AttendanceRecord | undefined, people: StaffMe
     ];
 };
 
-/** Presenze tra due date comprese. Ogni presenza è una quota da un buono. */
-export const presenceCount = (personId: string, records: AttendanceRecord[], from: string, to = '9999'): number => {
+export const cents = (n: number) => Math.round(n * 100) / 100;
+
+/** Valore del buono in un certo giorno. Stessa regola sul server: Mensa::valueOn. */
+const valueOn = (settings: MensaSettings, day: string): number =>
+    [...(settings.values ?? [])].reverse().find(v => v.from <= day)?.value ?? settings.values?.[0]?.value ?? settings.voucherValue;
+
+/** Presenze tra due date comprese e loro costo (un buono ciascuna). */
+export const presences = (personId: string, records: AttendanceRecord[], settings: MensaSettings, from: string, to = '9999') => {
     const ids = personId === SOSTITUZIONI ? SUBSTITUTES : [personId];
-    return records.filter(r => r.date >= from && r.date <= to)
-        .reduce((n, r) => n + ids.filter(id => isPresent(r, id)).length, 0);
+    return records.filter(r => r.date >= from && r.date <= to).reduce((sum, r) => {
+        const n = ids.filter(id => isPresent(r, id)).length;
+        return { count: sum.count + n, cost: cents(sum.cost + n * valueOn(settings, r.date)) };
+    }, { count: 0, cost: 0 });
 };
 
-/** Quote ancora da versare (negativo: in credito). Segue da sola le correzioni fatte nel turnario. */
-export const quotasDue = (personId: string, cards: Record<string, MensaCard>, records: AttendanceRecord[], startDate: string): number =>
-    (cards[personId]?.vouchers ?? 0) + presenceCount(personId, records, startDate);
+export interface Accounts { settings: MensaSettings; cards: Record<string, MensaCard> }
 
-/** Buoni messi nelle spese (nei mesi scelti da `inMonth`, AAAA-MM). */
-const usedVouchers = (personId: string, expenses: MensaExpense[], inMonth: (month: string) => boolean): number =>
-    expenses.filter(e => !e.isCancelled && inMonth(e.date.slice(0, 7)))
-        .reduce((n, e) => n + (e.splits.find(s => s.personId === personId)?.vouchers ?? 0), 0);
+/** Quanto deve ancora versare una persona, in euro (negativo: in credito). Segue da sola le correzioni del turnario. */
+export const amountDue = (personId: string, { settings, cards }: Accounts, records: AttendanceRecord[], startDate: string): number =>
+    cents((cards[personId]?.offset ?? 0) + presences(personId, records, settings, startDate).cost);
+
+/** Quanto ha pagato una persona nelle spese (nei mesi scelti da `inMonth`, AAAA-MM). */
+const paidInExpenses = (personId: string, expenses: MensaExpense[], inMonth: (month: string) => boolean): number =>
+    cents(expenses.filter(e => !e.isCancelled && inMonth(e.date.slice(0, 7)))
+        .reduce((n, e) => n + (e.splits.find(s => s.personId === personId)?.amount ?? 0), 0));
 
 /** Pagamenti di fine mese di una persona, annullati esclusi. */
 export const personPayments = (personId: string, movements: MensaMovement[], inMonth: (month: string) => boolean): MensaMovement[] =>
@@ -70,37 +78,39 @@ export const personPayments = (personId: string, movements: MensaMovement[], inM
 export interface MonthRow {
     id: string; name: string;
     presences: number;
-    /** Buoni già messi nelle spese del mese. */
-    used: number;
+    /** Costo delle presenze del mese. */
+    cost: number;
+    /** Già pagato facendo la spesa. */
+    advanced: number;
+    /** Pagato a fine mese. */
     paidVouchers: number; paidCash: number;
-    /** Quote rimaste indietro (o in credito) dai mesi prima. */
+    /** Rimasto indietro (o in credito) dai mesi prima. */
     carried: number;
-    /** Quote da pagare a fine mese, arretrati compresi. */
+    /** Da pagare, arretrati compresi. */
     due: number;
 }
 
-/** Conto di una persona per un mese (AAAA-MM). */
+/** Conto di una persona per un mese (AAAA-MM), in euro. */
 export const monthRow = (
     person: MensaPerson, month: string, startDate: string,
-    data: { cards: Record<string, MensaCard>; expenses: MensaExpense[]; movements: MensaMovement[] }, records: AttendanceRecord[],
+    data: Accounts & { expenses: MensaExpense[]; movements: MensaMovement[] }, records: AttendanceRecord[],
 ): MonthRow => {
     const { id, name } = person;
-    const quotas = (inMonth: (m: string) => boolean) => personPayments(id, data.movements, inMonth)
-        .reduce((n, m) => n + (m.vouchers ?? 0) + (m.cashQuotas ?? 0), 0);
+    const paid = (inMonth: (m: string) => boolean) => personPayments(id, data.movements, inMonth).reduce((n, m) => n + (m.total ?? 0), 0);
     const first = `${month}-01` > startDate ? `${month}-01` : startDate;
-    const presences = presenceCount(id, records, first, `${month}-31`);
-    const used = usedVouchers(id, data.expenses, m => m === month);
+    const { count, cost } = presences(id, records, data.settings, first, `${month}-31`);
+    const advanced = paidInExpenses(id, data.expenses, m => m === month);
     const payments = personPayments(id, data.movements, m => m === month);
     const later = (m: string) => m > month;
     // Dal totale di oggi si toglie quello che riguarda i mesi successivi.
-    const due = quotasDue(id, data.cards, records, startDate)
-        - presenceCount(id, records, startDate > `${month}-32` ? startDate : `${month}-32`)
-        + usedVouchers(id, data.expenses, later) + quotas(later);
+    const due = cents(amountDue(id, data, records, startDate)
+        - presences(id, records, data.settings, startDate > `${month}-32` ? startDate : `${month}-32`).cost
+        + paidInExpenses(id, data.expenses, later) + paid(later));
     return {
-        id, name, presences, used, due,
+        id, name, presences: count, cost, advanced, due,
         paidVouchers: payments.reduce((n, m) => n + (m.vouchers ?? 0), 0),
-        paidCash: payments.reduce((n, m) => n + m.amount, 0),
-        carried: due - (presences - used - quotas(m => m === month)),
+        paidCash: cents(payments.reduce((n, m) => n + m.amount, 0)),
+        carried: cents(due - (cost - advanced - paid(m => m === month))),
     };
 };
 
@@ -111,7 +121,13 @@ export const barPurchases = (orders: Order[], staff: StaffMember[], shift: Shift
     return orders.filter(o => tills.has(o.staffId) && !o.isDeleted && new Date(o.timestamp).getTime() >= from);
 };
 
-export const quoteLabel = (n: number) => `${n} ${Math.abs(n) === 1 ? 'buono' : 'buoni'}`;
+export const voucherLabel = (n: number) => `${n} ${Math.abs(n) === 1 ? 'buono' : 'buoni'}`;
+/** Un importo espresso in buoni interi più l'eventuale resto in contanti: "6 buoni + 3,40 €". */
+export const inVouchers = (amount: number, value: number): string => {
+    const n = Math.floor(cents(amount / value) + 1e-9);
+    const rest = cents(amount - n * value);
+    return [n > 0 && voucherLabel(n), (rest > 0 || n === 0) && euro(rest)].filter(Boolean).join(' + ');
+};
 export const monthLabel = (month: string) => new Date(`${month}-15T12:00:00`).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
 
 /** Partecipanti a una spesa che nel turnario non risultano presenti (presenze corrette dopo la registrazione). */
@@ -126,6 +142,8 @@ export const dayLabel = (iso: string) => new Date(iso.length === 10 ? iso + 'T12
     .toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 /** Giorno locale AAAA-MM-GG. */
 export const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** Importo da mettere in un campo di testo. */
+export const amountInput = (n: number) => n.toFixed(2).replace('.', ',');
 /** Legge "12,50" o "12.50"; null se non è un numero. */
 export const parseAmount = (s: string): number | null => {
     const t = s.trim().replace(',', '.');

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { MensaAccess, MensaExpense, Order, Shift } from '../types';
 import { useBar } from '../contexts/BarContext';
 import { MensaBlock, MensaData, MensaService, useMensaAccess, useMensaData } from '../services/mensaService';
-import { CASSA_TURNO, accountHolders, barPurchases, dayLabel, euro, localDay, notPresent, parseAmount, presentPeople, quotasDue, quoteLabel, shiftPeople, shiftRecords } from '../utils/mensa';
+import { accountHolders, amountDue, amountInput, barPurchases, cents, dayLabel, euro, inVouchers, localDay, notPresent, parseAmount, presentPeople, shiftPeople, shiftRecords, voucherLabel } from '../utils/mensa';
 import { useScrollTop } from '../utils/useScrollTop';
 import { BackArrowIcon } from './Icons';
 import MensaExpenseForm from './MensaExpenseForm';
@@ -149,9 +149,9 @@ const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run
     const today = localDay(getNow());
     const todayRecord = records.find(r => r.date === today);
     const present = presentPeople(todayRecord, people);
-    const myDue = activeBarUser ? quotasDue(activeBarUser.id, data.cards, records, startDate) : 0;
+    const myDue = activeBarUser ? amountDue(activeBarUser.id, data, records, startDate) : 0;
     const barOrders = barPurchases(orders, staff, shift, startDate);
-    const cash = Math.round((data.settings.fundBalance - barOrders.reduce((n, o) => n + o.total, 0)) * 100) / 100;
+    const cash = cents(data.settings.fundBalance - barOrders.reduce((n, o) => n + o.total, 0));
     const tabs: [Tab, string][] = [['home', 'Home'], ['expenses', 'Spese'], ['fund', 'Cassa'], ['month', 'Fine mese'], ['balances', 'Saldi'],
         ...(level >= 2 ? [['settings', 'Impostazioni'] as [Tab, string]] : [])];
 
@@ -171,8 +171,8 @@ const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run
                     <div className="space-y-4">
                         <button onClick={() => setTab('new')} className={`${primary} w-full text-lg py-4`}>Nuova spesa</button>
                         <div className="grid grid-cols-2 gap-4">
-                            <button onClick={() => setTab('fund')} className={`${card} text-left`}><span className={label}>Cassa turno</span><span className={`text-2xl md:text-3xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}</span><span className="block text-sm text-slate-500">e {quoteLabel(data.settings.fundVouchers)}</span></button>
-                            <button onClick={() => setTab('month')} className={`${card} text-left`}><span className={label}>{myDue < 0 ? 'Il mio credito' : 'Devo versare'}</span><span className={`text-2xl md:text-3xl font-black ${myDue < 0 ? 'text-green-700' : 'text-slate-800'}`}>{quoteLabel(Math.abs(myDue))}</span><span className="block text-sm text-slate-500">oppure {euro(Math.abs(myDue) * data.settings.voucherValue)}</span></button>
+                            <button onClick={() => setTab('fund')} className={`${card} text-left`}><span className={label}>Cassa turno</span><span className={`text-2xl md:text-3xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}</span><span className="block text-sm text-slate-500">e {voucherLabel(data.settings.fundVouchers)}</span></button>
+                            <button onClick={() => setTab('month')} className={`${card} text-left`}><span className={label}>{myDue < 0 ? 'Il mio credito' : 'Devo versare'}</span><span className={`text-2xl md:text-3xl font-black ${myDue < 0 ? 'text-green-700' : 'text-slate-800'}`}>{euro(Math.abs(myDue))}</span>{myDue !== 0 && <span className="block text-sm text-slate-500">cioè {inVouchers(Math.abs(myDue), data.settings.voucherValue)}</span>}</button>
                         </div>
                         <section className={card}>
                             <div className="flex justify-between items-center gap-3 mb-2">
@@ -229,7 +229,7 @@ const ExpenseRow: React.FC<{ e: MensaExpense; open: boolean; onToggle: () => voi
             <button onClick={onToggle} aria-expanded={open} className="w-full flex justify-between items-center gap-3 p-4 text-left">
                 <span className="min-w-0">
                     <b className={`block truncate text-slate-800 ${e.isCancelled ? 'line-through' : ''}`}>{e.description}</b>
-                    <span className="text-xs text-slate-500">{dayLabel(e.date)}, {e.participants.length} a tavola{e.isCancelled && ', annullata'}</span>
+                    <span className="text-xs text-slate-500">{dayLabel(e.date)}, {e.participants.length} presenti{e.isCancelled && ', annullata'}</span>
                     {missing.length > 0 && <span className="block text-xs font-bold text-amber-700">Da controllare con il turnario</span>}
                 </span>
                 <b className="text-lg flex-shrink-0">{euro(e.amount)}</b>
@@ -237,9 +237,9 @@ const ExpenseRow: React.FC<{ e: MensaExpense; open: boolean; onToggle: () => voi
             {open && (
                 <div className="border-t border-slate-100 p-4 space-y-3 text-sm text-slate-700">
                     {missing.length > 0 && <p className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-amber-900">Nel turnario non risultano presenti: {missing.join(', ')}. Se le presenze sono state corrette dopo, questa spesa è rimasta com'era: se è sbagliata, annullala e registrala di nuovo.</p>}
-                    <p><b>A tavola:</b> {e.participants.map(p => p.name).join(', ') || 'non indicato'}</p>
-                    {e.splits.length > 0 && <p><b>Buoni:</b> {e.splits.map(s => `${s.name} ${s.vouchers}`).join(', ')}</p>}
-                    {e.fundAmount !== 0 && <p><b>Cassa turno:</b> {e.fundAmount > 0 ? `pagati ${euro(e.fundAmount)}` : `versati ${euro(-e.fundAmount)}`}</p>}
+                    <p><b>Presenti:</b> {e.participants.map(p => p.name).join(', ') || 'non indicato'}</p>
+                    {e.splits.length > 0 && <p><b>Ha pagato:</b> {e.splits.map(s => `${s.name} ${euro(s.amount)}`).join(', ')}</p>}
+                    {(e.fundAmount !== 0 || e.fundVouchers > 0) && <p><b>Cassa turno:</b> {[e.fundVouchers > 0 && voucherLabel(e.fundVouchers), e.fundAmount !== 0 && euro(e.fundAmount)].filter(Boolean).join(' + ')}</p>}
                     {e.items.length > 0 && <p><b>Prodotti:</b> {e.items.join(', ')}</p>}
                     <p className="text-xs text-slate-500">Registrata da {e.by}{e.isCancelled && `, annullata da ${e.cancelledBy}`}</p>
                     {photos && <div className="flex flex-wrap gap-2">{photos.map((p, i) => <a key={i} href={p} download={`scontrino-${e.date}-${i + 1}.jpg`}><img src={p} alt={`Scontrino ${i + 1}`} className="h-40 rounded-lg border border-slate-200" /></a>)}</div>}
@@ -248,7 +248,7 @@ const ExpenseRow: React.FC<{ e: MensaExpense; open: boolean; onToggle: () => voi
                             <input aria-label="Data" type="date" className={field} value={edit.date} onChange={x => setEdit({ ...edit, date: x.target.value })} />
                             <input aria-label="Importo" inputMode="decimal" className={field} value={edit.amount} onChange={x => setEdit({ ...edit, amount: x.target.value })} />
                             <input aria-label="Descrizione" maxLength={120} className={field} value={edit.description} onChange={x => setEdit({ ...edit, description: x.target.value })} />
-                            <p className="sm:col-span-3 text-xs text-slate-500">La differenza di importo va sulla cassa turno. I buoni non cambiano.</p>
+                            <p className="sm:col-span-3 text-xs text-slate-500">La differenza di importo va sulla cassa turno. Quanto hanno pagato le persone non cambia.</p>
                         </div>
                     )}
                     <div className="flex flex-wrap gap-2">
@@ -258,7 +258,7 @@ const ExpenseRow: React.FC<{ e: MensaExpense; open: boolean; onToggle: () => voi
                                 onClick={async () => { if (await run(() => MensaService.updateExpense(e.id, { date: edit.date, amount: amount!, description: edit.description }), 'Spesa corretta.')) setEdit(null); }}>Salva</button>
                         </> : <>
                             {!e.isCancelled && level >= 2 && <button className={`${small} border-slate-300`} onClick={() => setEdit({ date: e.date, amount: e.amount.toFixed(2).replace('.', ','), description: e.description })}>Modifica</button>}
-                            {!e.isCancelled && <button className={`${small} border-red-300 text-red-700`} onClick={() => { if (window.confirm('Annullare la spesa? Buoni e cassa tornano come prima; la spesa resta nell\'elenco come annullata.')) run(() => MensaService.cancelExpense(e.id), 'Spesa annullata.'); }}>Annulla spesa</button>}
+                            {!e.isCancelled && <button className={`${small} border-red-300 text-red-700`} onClick={() => { if (window.confirm('Annullare la spesa? Pagamenti e cassa tornano come prima; la spesa resta nell\'elenco come annullata.')) run(() => MensaService.cancelExpense(e.id), 'Spesa annullata.'); }}>Annulla spesa</button>}
                             {level >= 3 && <button className={`${small} border-red-600 bg-red-600 text-white`} onClick={() => { if (window.confirm('Eliminare per sempre la spesa e le sue foto?')) run(() => MensaService.deleteExpense(e.id), 'Spesa eliminata.'); }}>Elimina</button>}
                         </>}
                     </div>
@@ -281,7 +281,7 @@ const Fund: React.FC<SectionProps & { cash: number; barOrders: Order[] }> = ({ d
     // Estratto conto: movimenti, quote di cassa delle spese e acquisti al bar insieme.
     const rows = [
         ...data.movements.map(m => ({ id: m.id, at: m.date, text: m.description, by: m.by, amount: m.amount, vouchers: m.vouchers ?? 0, off: !!m.isCancelled, manual: true })),
-        ...data.expenses.map(e => ({ id: e.id, at: e.createdAt, text: `Spesa: ${e.description}`, by: e.by, amount: -e.fundAmount, vouchers: -(e.splits.find(s => s.personId === CASSA_TURNO)?.vouchers ?? 0), off: !!e.isCancelled, manual: false }))
+        ...data.expenses.map(e => ({ id: e.id, at: e.createdAt, text: `Spesa: ${e.description}`, by: e.by, amount: -e.fundAmount, vouchers: -(e.fundVouchers ?? 0), off: !!e.isCancelled, manual: false }))
             .filter(r => r.amount !== 0 || r.vouchers !== 0),
         ...barOrders.map(o => ({ id: o.id, at: o.timestamp, text: `Bar: ${o.items.map(i => i.product.name).join(', ') || 'acquisto'}`, by: o.staffName ?? 'Cassa', amount: -o.total, vouchers: 0, off: false, manual: false })),
     ].sort((a, b) => b.at.localeCompare(a.at));
@@ -290,7 +290,7 @@ const Fund: React.FC<SectionProps & { cash: number; barOrders: Order[] }> = ({ d
         <div className="space-y-4">
             <section className={card}>
                 <span className={label}>In cassa turno</span>
-                <p className={`text-4xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}<span className="text-lg text-slate-500"> e {quoteLabel(data.settings.fundVouchers)}</span></p>
+                <p className={`text-4xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}<span className="text-lg text-slate-500"> e {voucherLabel(data.settings.fundVouchers)}</span></p>
                 <p className="text-xs text-slate-500 mt-1">Gli acquisti al bar fatti con la Cassa Comune del turno si scalano da soli.</p>
                 <div className="grid sm:grid-cols-2 gap-2 mt-4">
                     <input aria-label="Importo" inputMode="decimal" placeholder="Importo €" value={amountText} onChange={e => setAmountText(e.target.value)} className={field} />
@@ -308,7 +308,7 @@ const Fund: React.FC<SectionProps & { cash: number; barOrders: Order[] }> = ({ d
                             <span className="flex-1 min-w-0"><b className={`block break-words text-slate-800 ${r.off ? 'line-through' : ''}`}>{r.text}</b><span className="text-xs text-slate-500">{dayLabel(r.at)}, {r.by}{r.off && ', annullato'}</span></span>
                             <b className="text-right">
                                 {(r.amount !== 0 || r.vouchers === 0) && <span className={`block ${r.amount < 0 ? 'text-red-600' : 'text-green-700'}`}>{r.amount > 0 && '+'}{euro(r.amount)}</span>}
-                                {r.vouchers !== 0 && <span className={`block ${r.vouchers < 0 ? 'text-red-600' : 'text-green-700'}`}>{r.vouchers > 0 && '+'}{quoteLabel(r.vouchers)}</span>}
+                                {r.vouchers !== 0 && <span className={`block ${r.vouchers < 0 ? 'text-red-600' : 'text-green-700'}`}>{r.vouchers > 0 && '+'}{voucherLabel(r.vouchers)}</span>}
                             </b>
                             {r.manual && !r.off && <button className={`${small} border-red-300 text-red-700`} onClick={() => { if (window.confirm('Annullare questo movimento?')) run(() => MensaService.cancelMovement(r.id), 'Movimento annullato.'); }}>Annulla</button>}
                             {r.manual && r.off && level >= 3 && <button className={`${small} border-red-600 text-red-700`} onClick={() => { if (window.confirm('Eliminare per sempre questo movimento?')) run(() => MensaService.deleteMovement(r.id), 'Movimento eliminato.'); }}>Elimina</button>}
@@ -323,22 +323,23 @@ const Fund: React.FC<SectionProps & { cash: number; barOrders: Order[] }> = ({ d
 const Balances: React.FC<SectionProps & { people: People; records: Records; startDate: string }> = ({ data, level, run, people, records, startDate }) => {
     const { activeBarUser } = useBar();
     const rows = accountHolders(people, data.cards)
-        .map(p => ({ ...p, n: quotasDue(p.id, data.cards, records, startDate) }))
+        .map(p => ({ ...p, n: amountDue(p.id, data, records, startDate) }))
         .filter(p => p.n !== 0 || !p.isFormer);
     const edit = (id: string, name: string, n: number) => {
-        const v = window.prompt(`Quote che ${name} deve ancora versare (con il meno davanti se è in credito):`, String(n));
+        const v = window.prompt(`Quanto deve ancora versare ${name}, in euro (con il meno davanti se è in credito):`, amountInput(n));
         if (v === null) return;
-        if (!/^-?\d+$/.test(v.trim())) return run(async () => { throw new Error('Scrivi un numero intero.'); });
-        run(() => MensaService.saveCard(id, Number(v)), `Saldo di ${name} aggiornato.`);
+        const due = parseAmount(v);
+        if (due === null) return run(async () => { throw new Error('Scrivi un importo, per esempio 35,00.'); });
+        run(() => MensaService.saveCard(id, due), `Saldo di ${name} aggiornato.`);
     };
     return (
         <section className={card}>
-            <p className="text-sm text-slate-500 mb-3">Quote ancora da versare a oggi. Ogni presenza nel turnario dal {dayLabel(startDate)} ne vale una, cioè un buono o {euro(data.settings.voucherValue)}. Se una presenza viene corretta, il conto si aggiorna da solo.</p>
+            <p className="text-sm text-slate-500 mb-3">Quanto deve ancora versare ognuno a oggi. Ogni presenza nel turnario dal {dayLabel(startDate)} vale un buono da {euro(data.settings.voucherValue)}. Se una presenza viene corretta, il conto si aggiorna da solo.</p>
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {rows.map(p => (
                     <div key={p.id} className={`rounded-xl border-2 p-3 flex items-center gap-3 ${p.id === activeBarUser?.id ? 'border-orange-400 bg-orange-50' : 'border-slate-200'}`}>
                         <p className="flex-1 min-w-0 font-bold text-slate-800 truncate">{p.name}{p.n < 0 && <span className="block text-xs font-medium text-green-700">in credito</span>}</p>
-                        <span className={`text-2xl font-black tabular-nums ${p.n < 0 ? 'text-green-700' : 'text-slate-800'}`}>{Math.abs(p.n)}</span>
+                        <span className={`text-lg font-black tabular-nums ${p.n < 0 ? 'text-green-700' : 'text-slate-800'}`}>{euro(Math.abs(p.n))}</span>
                         {level >= 2 && <button onClick={() => edit(p.id, p.name, p.n)} aria-label={`Correggi il saldo di ${p.name}`} className={`${small} border-slate-300 text-slate-600`}>✏️</button>}
                     </div>
                 ))}
@@ -348,7 +349,7 @@ const Balances: React.FC<SectionProps & { people: People; records: Records; star
 };
 
 const Settings: React.FC<SectionProps & { cash: number }> = ({ data, run, cash }) => {
-    const [value, setValue] = useState(data.settings.voucherValue.toFixed(2).replace('.', ','));
+    const [value, setValue] = useState(amountInput(data.settings.voucherValue));
     const [counted, setCounted] = useState('');
     const v = parseAmount(value);
     const [countedVouchers, setCountedVouchers] = useState('');
@@ -359,7 +360,7 @@ const Settings: React.FC<SectionProps & { cash: number }> = ({ data, run, cash }
             <section className={card}>
                 <label className={label} htmlFor="mensa-value">Valore di un buono (€)</label>
                 <div className="flex gap-2"><input id="mensa-value" inputMode="decimal" className={field} value={value} onChange={e => setValue(e.target.value)} /><button className={primary} disabled={v === null || v <= 0} onClick={() => run(() => MensaService.saveVoucherValue(v!), 'Valore aggiornato.')}>Salva</button></div>
-                <p className="text-xs text-slate-500 mt-2">Vale per le prossime spese; quelle già registrate non cambiano.</p>
+                <p className="text-xs text-slate-500 mt-2">Vale per le presenze da oggi in poi; quelle passate restano al valore di prima.</p>
             </section>
             <section className={card}>
                 <h2 className="font-black text-slate-800 mb-3">Conta della cassa turno</h2>

@@ -12,7 +12,9 @@ const act = (op: string, params: Params = {}) => apiAction('mensa.' + op, params
 export interface ReceiptData { amount: number; description: string; items: string[] }
 export interface NewExpense {
     date: string; amount: number; description: string; items: string[];
-    splits: { personId: string; vouchers: number }[];
+    splits: { personId: string; amount: number }[];
+    /** Buoni della cassa turno usati per la differenza; il resto sono contanti. */
+    fundVouchers: number;
     participants: string[];
     /** Foto JPEG (data URL). */
     receipts: string[];
@@ -34,11 +36,12 @@ export const MensaService = {
     cancelMovement: (id: string) => act('movement.cancel', { id }),
     deleteMovement: (id: string) => act('movement.delete', { id }),
     adjustFund: (balance: number, vouchers: number) => act('fund.adjust', { balance, vouchers }),
-    /** Pagamento di fine mese: buoni lasciati in cassa e quote pagate in contanti. */
-    addPayment: (personId: string, month: string, vouchers: number, cashQuotas: number) => act('payment.add', { personId, month, vouchers, cashQuotas }),
+    /** Pagamento di fine mese: buoni e contanti lasciati in cassa turno. */
+    addPayment: (personId: string, month: string, vouchers: number, cash: number) => act('payment.add', { personId, month, vouchers, cash }),
 
     saveVoucherValue: (voucherValue: number) => act('settings', { voucherValue }),
-    saveCard: (personId: string, vouchers: number) => act('card', { personId, vouchers }),
+    /** Quanto deve ancora versare una persona, in euro. */
+    saveCard: (personId: string, due: number) => act('card', { personId, due }),
 
     readReceipt: (image: string) => apiCall<ReceiptData>('mensa.receipt.read', { image }),
     /** Le foto si scaricano solo quando si apre la spesa. */

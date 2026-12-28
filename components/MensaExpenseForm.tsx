@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { AttendanceRecord, MensaCard, MensaSettings, StaffMember } from '../types';
 import { MensaService } from '../services/mensaService';
-import { CASSA_TURNO, compressPhoto, dayLabel, euro, MensaPerson, parseAmount, presentPeople, quotasDue, quoteLabel, SOSTITUZIONI } from '../utils/mensa';
+import { amountDue, amountInput, cents, compressPhoto, dayLabel, euro, MensaPerson, parseAmount, presentPeople, SOSTITUZIONI, voucherLabel } from '../utils/mensa';
 import { useScrollTop } from '../utils/useScrollTop';
 
 interface Props {
@@ -16,14 +16,13 @@ interface Props {
     run: (fn: () => Promise<unknown>, ok?: string) => Promise<boolean>;
 }
 
-const STEPS = ['Presenti', 'Spesa', 'Buoni', 'Riepilogo'];
-const MAX_VOUCHERS = 8;
+const STEPS = ['Presenti', 'Spesa', 'Pagamento', 'Riepilogo'];
 const MAX_PHOTOS = 6;
 const card = 'bg-white rounded-xl shadow-md border border-slate-200 p-4 md:p-6';
 const field = 'w-full border border-slate-300 rounded-lg p-3 text-base font-bold text-slate-700 bg-white focus:ring-2 focus:ring-orange-200 outline-none';
 const label = 'text-xs font-bold text-slate-500 uppercase block mb-1';
 
-/** Nuova spesa in quattro passi: presenti dal turnario, importo e scontrini, buoni, conferma. */
+/** Nuova spesa in quattro passi: presenti dal turnario, importo e scontrini, chi ha pagato, conferma. */
 const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, startDate, today, onOpenAttendance, onDone, run }) => {
     const [step, setStep] = useState(0);
     useScrollTop(step);
@@ -48,32 +47,45 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
     const amount = parseAmount(amountText);
     const validAmount = amount !== null && amount > 0;
 
-    const [vouchers, setVouchers] = useState<Record<string, number>>({});
+    // Chi ha pagato, con l'importo scritto nel campo. Quello che manca al totale lo mette la cassa turno.
+    const [paid, setPaid] = useState<Record<string, string>>({});
+    const [edited, setEdited] = useState(false);
+    const [wantedVouchers, setWantedVouchers] = useState(0);
     const [saving, setSaving] = useState(false);
     const value = settings.voucherValue;
     const payers: MensaPerson[] = [
         ...eating.filter(p => !p.isSubstitute),
         // Le sostituzioni hanno un conto unico.
         ...(eating.some(p => p.isSubstitute) ? [{ id: SOSTITUZIONI, name: 'Sostituzioni' }] : []),
-        ...(settings.fundVouchers > 0 ? [{ id: CASSA_TURNO, name: 'Buoni in cassa turno' }] : []),
     ];
-    const limit = (id: string) => id === CASSA_TURNO ? Math.min(MAX_VOUCHERS, settings.fundVouchers) : MAX_VOUCHERS;
-    const splits = payers.filter(p => vouchers[p.id] > 0).map(p => ({ personId: p.id, name: p.name, vouchers: vouchers[p.id] }));
-    const count = splits.reduce((n, s) => n + s.vouchers, 0);
-    const covered = Math.round(count * value * 100) / 100;
-    const rest = Math.round(((amount ?? 0) - covered) * 100) / 100;
+    const splits = payers.filter(p => p.id in paid).map(p => ({ personId: p.id, name: p.name, amount: parseAmount(paid[p.id]) ?? 0 }));
+    const covered = cents(splits.reduce((n, s) => n + s.amount, 0));
+    const rest = cents((amount ?? 0) - covered);
+    const maxVouchers = Math.max(0, Math.min(settings.fundVouchers, Math.floor(cents(rest / value) + 1e-9)));
+    const fundVouchers = Math.min(wantedVouchers, maxVouchers);
+    const fundCash = cents(rest - fundVouchers * value);
+    const validPayers = rest >= 0 && splits.every(s => s.amount > 0);
 
-    const change = (id: string, delta: number) =>
-        setVouchers(v => ({ ...v, [id]: Math.min(limit(id), Math.max(0, (v[id] ?? 0) + delta)) }));
-    const oneEach = () => {
-        let left = amount ?? 0;
-        const next: Record<string, number> = {};
-        for (const p of payers) {
-            if (p.id === CASSA_TURNO || p.id === SOSTITUZIONI || left <= 0) continue;
-            next[p.id] = 1;
-            left -= value;
+    /** Divide il totale in parti uguali; i centesimi che avanzano vanno ai primi. */
+    const share = (ids: string[]): Record<string, string> => {
+        const total = Math.round((amount ?? 0) * 100);
+        const each = Math.floor(total / ids.length);
+        return Object.fromEntries(ids.map((id, i) => [id, amountInput((each + (i < total - each * ids.length ? 1 : 0)) / 100)]));
+    };
+    const toggle = (id: string) => {
+        const { [id]: was, ...others } = paid;
+        if (!edited) {
+            const ids = was === undefined ? [...Object.keys(paid), id] : Object.keys(others);
+            return setPaid(share(ids));
         }
-        setVouchers(next);
+        // Dopo una correzione a mano gli importi già scritti non si toccano.
+        if (was !== undefined) return setPaid(others);
+        setPaid({ ...paid, [id]: rest > 0 ? amountInput(rest) : '' });
+    };
+    const goTo = (n: number) => {
+        // Se il totale è cambiato, le parti uguali si ricalcolano.
+        if (n === 2 && !edited && Object.keys(paid).length > 0) setPaid(share(Object.keys(paid)));
+        setStep(n);
     };
 
     const addPhotos = (files: FileList | null) => run(async () => {
@@ -96,14 +108,14 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
         setSaving(true);
         const ok = await run(() => MensaService.addExpense({
             date, amount: amount!, description, items,
-            splits: splits.map(({ personId, vouchers: n }) => ({ personId, vouchers: n })),
+            splits: splits.map(({ personId, amount: a }) => ({ personId, amount: a })), fundVouchers,
             participants: eating.map(p => p.id), receipts: photos,
         }), 'Spesa registrata.');
         setSaving(false);
         if (ok) onDone();
     };
 
-    const canContinue = [eating.length > 0, validAmount, true, true][step];
+    const canContinue = [eating.length > 0, validAmount, validPayers, true][step];
 
     return (
         <div className="max-w-2xl mx-auto w-full space-y-4">
@@ -117,7 +129,7 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
                 <div className={card}>
                     <label className={label} htmlFor="mensa-date">Giorno di servizio</label>
                     <input id="mensa-date" type="date" className={field} value={date} max={today}
-                        onChange={e => { if (e.target.value) { setDate(e.target.value); setVouchers({}); } }} />
+                        onChange={e => { if (e.target.value) { setDate(e.target.value); setPaid({}); setEdited(false); } }} />
                     {eating.length > 0 ? (
                         <>
                             <p className="text-sm text-slate-600 mt-4 mb-2">A tavola ci sono i {eating.length} presenti del turnario. Se manca o c'è qualcuno di troppo, <button onClick={onOpenAttendance} className="font-bold text-orange-700 underline">correggi le Presenze</button>.</p>
@@ -170,27 +182,26 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
 
             {step === 2 && (
                 <div className={card}>
-                    <div className="flex items-start justify-between gap-3 mb-3">
-                        <p className="text-sm text-slate-600">Quanti buoni da {euro(value)} mette ciascuno? Su {euro(amount ?? 0)}.</p>
-                        <button onClick={oneEach} className="text-sm font-bold text-orange-700 border border-orange-300 rounded-lg px-3 py-2 flex-shrink-0">Uno a testa</button>
-                    </div>
-                    <div className="divide-y divide-slate-100">
+                    <h2 className="font-black text-slate-800">Chi ha pagato?</h2>
+                    <p className="text-sm text-slate-600 mb-3">Scegli uno o più nomi: i {euro(amount ?? 0)} si dividono in parti uguali e puoi correggere gli importi. Buoni o contanti non fa differenza.</p>
+                    <div className="space-y-2">
                         {payers.map(p => {
-                            const n = vouchers[p.id] ?? 0;
-                            const left = (p.id === CASSA_TURNO ? settings.fundVouchers : quotasDue(p.id, cards, records, startDate)) - n;
+                            const on = p.id in paid;
+                            const due = amountDue(p.id, { settings, cards }, records, startDate);
                             return (
-                                <div key={p.id} className="flex items-center gap-3 py-2">
-                                    <div className="flex-1 min-w-0">
-                                        <p className="font-bold text-slate-800 truncate">{p.name}</p>
-                                        <p className="text-xs text-slate-500">{p.id === CASSA_TURNO ? `Ne restano ${left}` : left > 0 ? `Ancora da versare: ${left}` : left < 0 ? `In credito di ${-left}` : 'In pari'}</p>
-                                    </div>
-                                    <button onClick={() => change(p.id, -1)} disabled={n === 0} aria-label={`Togli un buono a ${p.name}`} className="w-11 h-11 rounded-full bg-slate-100 text-xl font-black text-slate-700 disabled:opacity-30">−</button>
-                                    <span className="w-6 text-center text-lg font-black tabular-nums">{n}</span>
-                                    <button onClick={() => change(p.id, 1)} disabled={rest <= 0 || n >= limit(p.id)} aria-label={`Aggiungi un buono a ${p.name}`} className="w-11 h-11 rounded-full bg-orange-500 text-xl font-black text-white disabled:opacity-30">+</button>
+                                <div key={p.id} className={`flex items-center gap-2 rounded-lg border-2 pr-2 ${on ? 'border-orange-400 bg-orange-50' : 'border-slate-200'}`}>
+                                    <button onClick={() => toggle(p.id)} aria-pressed={on} className="flex-1 min-w-0 flex items-center gap-3 text-left px-3 py-3">
+                                        <span className={`w-6 h-6 rounded-md flex items-center justify-center text-sm font-bold flex-shrink-0 ${on ? 'bg-orange-500 text-white' : 'border-2 border-slate-300'}`}>{on ? '✓' : ''}</span>
+                                        <span className="min-w-0"><b className="block truncate text-slate-800">{p.name}</b><span className="block text-xs text-slate-500">{due < 0 ? `In credito di ${euro(-due)}` : due > 0 ? `Da versare: ${euro(due)}` : 'In pari'}</span></span>
+                                    </button>
+                                    {on && <label className="flex items-center gap-1 font-bold text-slate-500 flex-shrink-0">
+                                        <input inputMode="decimal" aria-label={`Quanto ha pagato ${p.name}`} value={paid[p.id]} onChange={e => { setEdited(true); setPaid({ ...paid, [p.id]: e.target.value }); }} className="w-24 border border-slate-300 rounded-lg p-2 text-right text-base text-slate-800 bg-white" />€
+                                    </label>}
                                 </div>
                             );
                         })}
                     </div>
+                    {splits.length > 0 && edited && <button onClick={() => { setEdited(false); setPaid(share(Object.keys(paid))); }} className="mt-3 text-sm font-bold text-orange-700 underline">Torna a parti uguali</button>}
                 </div>
             )}
 
@@ -201,26 +212,34 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
                         <span className="text-2xl font-black">{euro(amount ?? 0)}</span>
                     </div>
                     <p>{dayLabel(date)}{photos.length > 0 && `, ${photos.length} foto dello scontrino`}</p>
-                    <p><b>A tavola ({eating.length}):</b> {eating.map(p => p.name).join(', ')}</p>
+                    <p><b>Presenti ({eating.length}):</b> {eating.map(p => p.name).join(', ')}</p>
                     {splits.length > 0 && (
-                        <ul className="border-t border-slate-100 pt-3 space-y-1">
-                            {splits.map(s => <li key={s.personId} className="flex justify-between"><span>{s.name}</span><b>{quoteLabel(s.vouchers)}</b></li>)}
+                        <ul className="border-t border-slate-100 pt-3 space-y-1" aria-label="Chi ha pagato">
+                            {splits.map(s => <li key={s.personId} className="flex justify-between"><span>{s.name}</span><b>{euro(s.amount)}</b></li>)}
                         </ul>
                     )}
                 </div>
             )}
 
             {step >= 2 && (
-                <div className={`rounded-xl p-4 font-bold text-sm ${rest > 0 ? 'bg-amber-50 text-amber-900 border border-amber-200' : 'bg-green-50 text-green-900 border border-green-200'}`}>
-                    <p>{quoteLabel(count)}: {euro(covered)}</p>
-                    <p>{rest > 0 ? `Dalla cassa turno: ${euro(rest)}` : rest < 0 ? `Avanzo che va in cassa turno: ${euro(-rest)}` : 'Coperta interamente dai buoni'}</p>
+                <div className={`rounded-xl p-4 text-sm border ${rest < 0 ? 'bg-red-50 text-red-900 border-red-200' : rest > 0 ? 'bg-amber-50 text-amber-900 border-amber-200' : 'bg-green-50 text-green-900 border-green-200'}`}>
+                    <p className="font-bold">{rest < 0 ? `Gli importi superano il totale di ${euro(-rest)}` : rest > 0 ? `Differenza pagata con la cassa turno: ${euro(rest)}` : 'Pagata per intero, la cassa turno non mette niente'}</p>
+                    {step === 2 && maxVouchers > 0 && (
+                        <div className="flex items-center gap-3 mt-2">
+                            <span className="flex-1">Di cui in buoni presi dalla cassa ({settings.fundVouchers} disponibili)</span>
+                            <button onClick={() => setWantedVouchers(fundVouchers - 1)} disabled={fundVouchers === 0} aria-label="Un buono della cassa in meno" className="w-10 h-10 rounded-full bg-white font-black text-lg disabled:opacity-30">−</button>
+                            <b className="w-5 text-center">{fundVouchers}</b>
+                            <button onClick={() => setWantedVouchers(fundVouchers + 1)} disabled={fundVouchers >= maxVouchers} aria-label="Un buono della cassa in più" className="w-10 h-10 rounded-full bg-orange-500 text-white font-black text-lg disabled:opacity-30">+</button>
+                        </div>
+                    )}
+                    {fundVouchers > 0 && <p className="mt-1">{voucherLabel(fundVouchers)} e {euro(fundCash)} in contanti</p>}
                 </div>
             )}
 
             <div className="flex gap-3 pb-6">
-                <button onClick={() => step ? setStep(step - 1) : onDone()} className="flex-1 bg-white border border-slate-300 text-slate-600 font-bold py-3 rounded-xl">{step ? 'Indietro' : 'Annulla'}</button>
+                <button onClick={() => step ? goTo(step - 1) : onDone()} className="flex-1 bg-white border border-slate-300 text-slate-600 font-bold py-3 rounded-xl">{step ? 'Indietro' : 'Annulla'}</button>
                 {step < 3
-                    ? <button onClick={() => setStep(step + 1)} disabled={!canContinue} className="flex-[2] bg-orange-600 text-white font-bold py-3 rounded-xl shadow-lg disabled:opacity-40">Avanti</button>
+                    ? <button onClick={() => goTo(step + 1)} disabled={!canContinue} className="flex-[2] bg-orange-600 text-white font-bold py-3 rounded-xl shadow-lg disabled:opacity-40">Avanti</button>
                     : <button onClick={save} disabled={saving} className="flex-[2] bg-orange-600 text-white font-bold py-3 rounded-xl shadow-lg disabled:opacity-40">{saving ? 'Salvataggio…' : 'Registra la spesa'}</button>}
             </div>
         </div>
