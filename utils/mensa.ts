@@ -114,7 +114,7 @@ export const barPurchases = (orders: Order[], staff: StaffMember[], shift: Shift
 export const quoteLabel = (n: number) => `${n} ${Math.abs(n) === 1 ? 'buono' : 'buoni'}`;
 export const monthLabel = (month: string) => new Date(`${month}-15T12:00:00`).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
 
-/** Partecipanti a una spesa che nel turnario non risultano presenti (aggiunti a mano, o presenze corrette dopo). */
+/** Partecipanti a una spesa che nel turnario non risultano presenti (presenze corrette dopo la registrazione). */
 export const notPresent = (e: MensaExpense, records: AttendanceRecord[]): string[] => {
     const rec = records.find(r => r.date === e.date);
     if (!rec || e.isCancelled) return [];

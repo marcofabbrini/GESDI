@@ -329,7 +329,7 @@ final class Mensa
             $covered += $euro;
         }
 
-        // Chi partecipa al pasto (scelto tra i presenti del turnario), anche se non mette buoni.
+        // Chi è a tavola: tutti i presenti del turnario, anche se non mettono buoni.
         $people = [];
         foreach (array_slice(is_array($b->participants ?? null) ? $b->participants : [], 0, 60) as $pid) {
             $pid = Store::checkId($pid);

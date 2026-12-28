@@ -16,7 +16,7 @@ interface Props {
     run: (fn: () => Promise<unknown>, ok?: string) => Promise<boolean>;
 }
 
-const STEPS = ['Chi mangia', 'Spesa', 'Buoni', 'Riepilogo'];
+const STEPS = ['Presenti', 'Spesa', 'Buoni', 'Riepilogo'];
 const MAX_VOUCHERS = 8;
 const MAX_PHOTOS = 6;
 const card = 'bg-white rounded-xl shadow-md border border-slate-200 p-4 md:p-6';
@@ -36,14 +36,8 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
         return recent[recent.length - 1] ?? today;
     });
     const record = records.find(r => r.date === date);
-    const present = useMemo(() => presentPeople(record, people), [record, people]);
-
-    // Si salvano solo le scelte fatte a mano, così la lista segue il turnario anche se cambia nel frattempo.
-    const [excluded, setExcluded] = useState<Set<string>>(new Set());
-    const [added, setAdded] = useState<Set<string>>(new Set());
-    const extra: MensaPerson[] = people.filter(p => added.has(p.id) && !present.some(x => x.id === p.id));
-    const eating = [...present.filter(p => !excluded.has(p.id)), ...extra];
-    const others = people.filter(p => !present.some(x => x.id === p.id) && !added.has(p.id));
+    // Chi è in servizio mangia: a tavola ci sono tutti i presenti del turnario, senza scelte a mano.
+    const eating = useMemo(() => presentPeople(record, people), [record, people]);
 
     const [amountText, setAmountText] = useState('');
     const [description, setDescription] = useState('');
@@ -69,10 +63,6 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
     const covered = Math.round(count * value * 100) / 100;
     const rest = Math.round(((amount ?? 0) - covered) * 100) / 100;
 
-    const toggle = (p: MensaPerson) => {
-        if (added.has(p.id)) return setAdded(s => new Set([...s].filter(x => x !== p.id)));
-        setExcluded(s => s.has(p.id) ? new Set([...s].filter(x => x !== p.id)) : new Set(s).add(p.id));
-    };
     const change = (id: string, delta: number) =>
         setVouchers(v => ({ ...v, [id]: Math.min(limit(id), Math.max(0, (v[id] ?? 0) + delta)) }));
     const oneEach = () => {
@@ -127,32 +117,21 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
                 <div className={card}>
                     <label className={label} htmlFor="mensa-date">Giorno di servizio</label>
                     <input id="mensa-date" type="date" className={field} value={date} max={today}
-                        onChange={e => { if (e.target.value) { setDate(e.target.value); setExcluded(new Set()); setAdded(new Set()); setVouchers({}); } }} />
-                    {record ? (
-                        <p className="text-sm text-slate-600 mt-4 mb-2">Presenti nel turnario. Tocca chi <b>non</b> partecipa al pasto per toglierlo.</p>
+                        onChange={e => { if (e.target.value) { setDate(e.target.value); setVouchers({}); } }} />
+                    {eating.length > 0 ? (
+                        <>
+                            <p className="text-sm text-slate-600 mt-4 mb-2">A tavola ci sono i {eating.length} presenti del turnario. Se manca o c'è qualcuno di troppo, <button onClick={onOpenAttendance} className="font-bold text-orange-700 underline">correggi le Presenze</button>.</p>
+                            <ul className="grid sm:grid-cols-2 gap-2">
+                                {eating.map(p => (
+                                    <li key={p.id} className="rounded-lg border-2 border-orange-200 bg-orange-50 px-3 py-3 font-bold text-slate-800 truncate">{p.name}{p.isSubstitute && <span className="block text-[11px] font-medium text-slate-500">Sostituzione</span>}</li>
+                                ))}
+                            </ul>
+                        </>
                     ) : (
-                        <div className="mt-4 mb-2 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-900">
-                            <p>Per questo giorno le presenze del turno non sono ancora state inserite.</p>
+                        <div className="mt-4 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-900">
+                            <p>Per questo giorno non risultano presenti nel turnario. Inserisci prima le presenze, poi registra la spesa.</p>
                             <button onClick={onOpenAttendance} className="mt-2 font-bold underline">Apri le Presenze</button>
                         </div>
-                    )}
-                    <div className="grid sm:grid-cols-2 gap-2">
-                        {[...present, ...extra].map(p => {
-                            const on = eating.some(x => x.id === p.id);
-                            return (
-                                <button key={p.id} onClick={() => toggle(p)} aria-pressed={on}
-                                    className={`flex items-center gap-3 text-left rounded-lg border-2 px-3 py-3 font-bold ${on ? 'border-orange-400 bg-orange-50 text-slate-800' : 'border-slate-200 bg-white text-slate-400'}`}>
-                                    <span className={`w-6 h-6 rounded-md flex items-center justify-center text-sm flex-shrink-0 ${on ? 'bg-orange-500 text-white' : 'border-2 border-slate-300'}`}>{on ? '✓' : ''}</span>
-                                    <span className="min-w-0 truncate">{p.name}{p.isSubstitute && <span className="block text-[11px] font-medium text-slate-500">Sostituzione</span>}</span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                    {others.length > 0 && (
-                        <select aria-label="Aggiungi una persona del turno" value="" onChange={e => setAdded(s => new Set(s).add(e.target.value))} className="mt-3 w-full border border-dashed border-slate-300 rounded-lg p-3 text-sm font-bold text-slate-600 bg-white">
-                            <option value="">Aggiungi un'altra persona del turno…</option>
-                            {others.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                        </select>
                     )}
                 </div>
             )}
