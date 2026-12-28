@@ -52,7 +52,7 @@ const MensaMonth: React.FC<Props> = ({ data, people, records, startDate, today, 
             <h2 className="font-black text-slate-800 capitalize">Mensa turno {shift.toUpperCase()}, {monthLabel(month)}</h2>
             <p className="text-sm text-slate-600 mt-1 mb-4">
                 Da incassare: <b>{euro(toPay)}</b>. Pagati finora a fine mese: {voucherLabel(paidVouchers)} e {euro(paidCash)}.
-                <span className="hidden print:inline"> In cassa turno a oggi: {euro(cash)} e {voucherLabel(data.settings.fundVouchers)}.</span>
+                <span className="hidden print:inline"> In cassa turno a oggi: {euro(cash)} e {voucherLabel(data.settings.fundVouchers)} sulla tessera.</span>
             </p>
 
             {/* Telefono: una scheda per persona */}
@@ -92,7 +92,7 @@ const MensaMonth: React.FC<Props> = ({ data, people, records, startDate, today, 
                     ))}
                 </tbody>
             </table>
-            <p className="text-xs text-slate-500 mt-3">Ogni presenza vale un buono da {euro(value)}. Da pagare = costo delle presenze meno quello che ognuno ha già pagato nelle spese e a fine mese.</p>
+            <p className="text-xs text-slate-500 mt-3">Ogni presenza vale un buono da {euro(value)}. Da pagare = costo delle presenze meno quello che ognuno ha già pagato nelle spese e a fine mese. Le sostituzioni non compaiono: il loro buono è sulla tessera della cassa turno.</p>
 
             {current && <PayDialog key={current.id} row={current} month={month} data={data} run={run} onClose={() => setPaying(null)} />}
         </section>
@@ -136,7 +136,7 @@ const PayDialog: React.FC<{ row: MonthRow; month: string; data: MensaData; run: 
                         <button onClick={() => { setCashText(amountInput(max)); setVouchers(0); }} className="border border-orange-300 text-orange-700 text-sm font-bold rounded-lg py-2">Tutto in contanti</button>
                     </div>
                     <div className="flex items-center gap-3 py-2">
-                        <div className="flex-1"><p className="font-bold text-slate-800">Buoni pasto</p><p className="text-xs text-slate-500">{euro(vouchers * value)} in cassa turno</p></div>
+                        <div className="flex-1"><p className="font-bold text-slate-800">Buoni pasto</p><p className="text-xs text-slate-500">{euro(vouchers * value)} sulla tessera della cassa</p></div>
                         <button onClick={() => setVouchers(vouchers - 1)} disabled={vouchers === 0} aria-label="Un buono in meno" className="w-11 h-11 rounded-full bg-slate-100 text-xl font-black text-slate-700 disabled:opacity-30">−</button>
                         <span className="w-7 text-center text-lg font-black tabular-nums">{vouchers}</span>
                         <button onClick={() => setVouchers(vouchers + 1)} disabled={left <= 0} aria-label="Un buono in più" className="w-11 h-11 rounded-full bg-orange-500 text-xl font-black text-white disabled:opacity-30">+</button>

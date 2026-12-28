@@ -223,7 +223,7 @@ sono per sede; il logo e i colori sono ancora quelli comuni.
   (si indica chi ha pagato e quanto, la differenza la mette la cassa turno) oppure a fine mese, in buoni o in contanti
   (*Mensa → Fine mese*). Ogni pagamento resta tra i movimenti con chi l'ha registrato. Se una presenza viene corretta il
   conto segue; le spese già registrate non cambiano.
-- **Cassa turno:** contiene contanti e buoni. Gli acquisti al bar fatti con l'utente "Cassa" del turno si scalano da soli
+- **Cassa turno:** contiene contanti e una tessera con i buoni. Ogni sostituzione nel turnario aggiunge da sola un buono alla tessera. Gli acquisti al bar fatti con l'utente "Cassa" del turno si scalano da soli
   dal giorno di attivazione.
 - **Sedi con strumenti già configurati:** la mensa va accesa in *Admin → Sedi*, non compare da sola.
 - **Permessi:** tutti registrano e annullano spese e movimenti; dal livello 2 si correggono spese, saldi e valore del buono; dal 3 si elimina.

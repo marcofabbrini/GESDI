@@ -11,6 +11,7 @@ declare(strict_types=1);
  *
  * Ogni presenza nel turnario costa il valore di un buono. Una persona versa pagando (in buoni o in contanti, non
  * importa) una parte di una spesa, oppure a fine mese lasciando buoni o contanti in cassa turno.
+ * Ogni sostituzione segnata nel turnario aggiunge invece un buono alla tessera della cassa turno.
  *
  * Raccolte: mensa_settings/config {voucherValue, values, fundBalance, fundVouchers}, mensa_cards/{persona} {name, offset}
  * (da versare in euro = offset + costo delle presenze dalla data di avvio), mensa_expenses, mensa_receipts/{spesa_n} {image}, mensa_movements.
@@ -22,8 +23,7 @@ declare(strict_types=1);
  */
 final class Mensa
 {
-    private const TESSERA = 'TESSERA_TURNO';
-    /** Righe "Sostituzione" del turnario: hanno un conto unico, TESSERA. */
+    /** Righe "Sostituzione" del turnario: chi non è del turno non ha un conto, il suo buono va sulla tessera della cassa. */
     private const SUBSTITUTES = ['sub_1', 'sub_2', 'sub_3'];
     private const MAX_RECEIPTS = 6;
     private const MAX_RECEIPT_BYTES = 1000000;
@@ -204,9 +204,6 @@ final class Mensa
     private static function personName(mixed $id, bool $former = false): string
     {
         $id = Store::checkId($id);
-        if ($id === self::TESSERA) {
-            return 'Sostituzioni';
-        }
         $staff = Store::loadDoc('staff', $id);
         if ($staff !== null && ShiftScope::normalize($staff['data']->shift ?? null) === ShiftScope::shift()) {
             return (string) ($staff['data']->name ?? '');
@@ -287,29 +284,49 @@ final class Mensa
 
     /**
      * Costo delle presenze dalla data di avvio. Non si salva da nessuna parte, quindi una correzione del turnario
-     * aggiorna da sola il conto. Le righe "Sostituzione" hanno un conto unico.
+     * aggiorna da sola il conto.
      */
     private static function presenceCost(string $personId): float
     {
-        $shift = (string) ShiftScope::shift();
-        $start = (string) (Store::loadDoc('mensa_access', $shift)['data']->startDate ?? '9999');
         $cfg = self::config();
         $sum = 0.0;
+        self::eachPresence([$personId], static function (string $day) use ($cfg, &$sum): void {
+            $sum += self::valueOn($cfg, $day);
+        });
+        return round($sum, 2);
+    }
+
+    /** Buoni sulla tessera della cassa turno: quelli registrati più uno per ogni sostituzione nel turnario. */
+    private static function cardVouchers(): int
+    {
+        $n = (int) (self::config()->fundVouchers ?? 0);
+        self::eachPresence(self::SUBSTITUTES, static function () use (&$n): void {
+            $n++;
+        });
+        return $n;
+    }
+
+    /** Chiama $fn(giorno) per ogni presenza nel turnario del turno, dalla data di avvio. */
+    private static function eachPresence(array $ids, callable $fn): void
+    {
+        $shift = (string) ShiftScope::shift();
+        $start = (string) (Store::loadDoc('mensa_access', $shift)['data']->startDate ?? '9999');
         foreach (Store::loadCollection('attendance') as $row) {
             $rec = $row['data'];
             $day = (string) ($rec->date ?? '');
             if (($rec->tillId ?? '') !== 'T' . strtoupper($shift) || $day < $start) {
                 continue;
             }
-            foreach ($personId === self::TESSERA ? self::SUBSTITUTES : [$personId] as $id) {
+            foreach ($ids as $id) {
                 $status = $rec->attendanceDetails->$id ?? null;
                 $here = $status !== null
                     ? in_array($status, self::PRESENT, true)
                     : in_array($id, (array) ($rec->presentStaffIds ?? []), true);
-                $sum += $here ? self::valueOn($cfg, $day) : 0;
+                if ($here) {
+                    $fn($day);
+                }
             }
         }
-        return round($sum, 2);
     }
 
     // --- Spese ---------------------------------------------------------------
@@ -336,8 +353,8 @@ final class Mensa
             self::bad('Le persone risultano aver pagato più del totale della spesa.');
         }
         $fundVouchers = $b->fundVouchers ?? 0;
-        if (!is_int($fundVouchers) || $fundVouchers < 0 || $fundVouchers > (int) ($cfg->fundVouchers ?? 0)) {
-            self::bad('In cassa turno non ci sono abbastanza buoni.');
+        if (!is_int($fundVouchers) || $fundVouchers < 0 || $fundVouchers > max(0, self::cardVouchers())) {
+            self::bad('Sulla tessera della cassa turno non ci sono abbastanza buoni.');
         }
         $rest = round($rest - $fundVouchers * (float) ($cfg->voucherValue ?? 7), 2);
         if ($rest < 0) {
@@ -543,11 +560,12 @@ final class Mensa
         $target = self::money($b->balance ?? null, false);
         $cfg = self::config();
         $diff = round($target + self::barSpent() - (float) ($cfg->fundBalance ?? 0), 2);
-        $n = $b->vouchers ?? (int) ($cfg->fundVouchers ?? 0);
-        if (!is_int($n) || $n < 0 || $n > 10000) {
+        $have = self::cardVouchers();
+        $n = $b->vouchers ?? $have;
+        if (!is_int($n) || abs($n) > 10000) {
             self::bad('Numero di buoni non valido.');
         }
-        $extra = $n - (int) ($cfg->fundVouchers ?? 0);
+        $extra = $n - $have;
         if ($diff === 0.0 && $extra === 0) {
             return ['changed' => false];
         }

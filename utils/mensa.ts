@@ -2,8 +2,7 @@ import type { AttendanceRecord, AttendanceStatus, MensaCard, MensaExpense, Mensa
 import { VVF_GRADES } from '../constants';
 import { isCashbox } from './staff';
 
-/** Voce unica per le righe "Sostituzione" del turnario. */
-export const SOSTITUZIONI = 'TESSERA_TURNO';
+/** Righe "Sostituzione" del turnario: chi non è del turno non ha un conto, il suo buono va sulla tessera della cassa. */
 const SUBSTITUTES = ['sub_1', 'sub_2', 'sub_3'];
 /** Stati che valgono come presenza. Stesso elenco sul server: Mensa::PRESENT. */
 const PRESENT: AttendanceStatus[] = ['present', 'substitution', 'sub1', 'sub2', 'sub3'];
@@ -26,11 +25,10 @@ export const shiftPeople = (staff: StaffMember[], shift: Shift): StaffMember[] =
         .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
 };
 
-/** Tutti i conti del turno: persone, sostituzioni e chi ha cambiato turno (resta finché ha un saldo aperto). */
+/** Tutti i conti del turno: persone e chi ha cambiato turno (resta finché ha un saldo aperto). */
 export const accountHolders = (people: StaffMember[], cards: Record<string, MensaCard>): (MensaPerson & { isFormer?: boolean })[] => [
     ...people.map(p => ({ id: p.id, name: p.name })),
-    { id: SOSTITUZIONI, name: 'Sostituzioni' },
-    ...Object.entries(cards).filter(([id]) => id !== SOSTITUZIONI && !people.some(p => p.id === id))
+    ...Object.entries(cards).filter(([id]) => !people.some(p => p.id === id))
         .map(([id, c]) => ({ id, name: `${c.name} (non più nel turno)`, isFormer: true })),
 ];
 
@@ -53,10 +51,8 @@ const valueOn = (settings: MensaSettings, day: string): number =>
 
 /** Presenze tra due date comprese e loro costo (un buono ciascuna). */
 export const presences = (personId: string, records: AttendanceRecord[], settings: MensaSettings, from: string, to = '9999') => {
-    const ids = personId === SOSTITUZIONI ? SUBSTITUTES : [personId];
     return records.filter(r => r.date >= from && r.date <= to).reduce((sum, r) => {
-        const n = ids.filter(id => isPresent(r, id)).length;
-        return { count: sum.count + n, cost: cents(sum.cost + n * valueOn(settings, r.date)) };
+        return isPresent(r, personId) ? { count: sum.count + 1, cost: cents(sum.cost + valueOn(settings, r.date)) } : sum;
     }, { count: 0, cost: 0 });
 };
 
@@ -113,6 +109,10 @@ export const monthRow = (
         carried: cents(due - (cost - advanced - paid(m => m === month))),
     };
 };
+
+/** Sostituzioni nel turnario dalla data di avvio: ognuna mette un buono sulla tessera. Stessa regola sul server: Mensa::cardVouchers. */
+export const substitutions = (records: AttendanceRecord[], startDate: string): { id: string; date: string; name: string }[] =>
+    records.filter(r => r.date >= startDate).flatMap(r => presentPeople(r, []).map(p => ({ id: `${r.id}_${p.id}`, date: r.date, name: p.name })));
 
 /** Acquisti al bar fatti con l'utente "Cassa" del turno: li paga la cassa turno. Stessa regola sul server: Mensa::barSpent. */
 export const barPurchases = (orders: Order[], staff: StaffMember[], shift: Shift, startDate: string): Order[] => {

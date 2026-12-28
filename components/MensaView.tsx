@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { MensaAccess, MensaExpense, Order, Shift } from '../types';
 import { useBar } from '../contexts/BarContext';
 import { MensaBlock, MensaData, MensaService, useMensaAccess, useMensaData } from '../services/mensaService';
-import { accountHolders, amountDue, amountInput, barPurchases, cents, dayLabel, euro, inVouchers, localDay, notPresent, parseAmount, presentPeople, shiftPeople, shiftRecords, voucherLabel } from '../utils/mensa';
+import { accountHolders, amountDue, amountInput, barPurchases, cents, dayLabel, euro, inVouchers, localDay, notPresent, parseAmount, presentPeople, shiftPeople, shiftRecords, substitutions, voucherLabel } from '../utils/mensa';
 import { useScrollTop } from '../utils/useScrollTop';
 import { BackArrowIcon } from './Icons';
 import MensaExpenseForm from './MensaExpenseForm';
@@ -139,13 +139,16 @@ interface SectionProps { data: MensaData; level: number; run: Run }
 
 const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run: Run; onOpenAttendance: () => void; superPanel: React.ReactNode }> = ({ shift, startDate, level, run, onOpenAttendance, superPanel }) => {
     const { staff, orders, attendanceRecords, getNow, activeBarUser } = useBar();
-    const data = useMensaData();
+    const stored = useMensaData();
     const [tab, setTab] = useState<Tab>('home');
     useScrollTop(tab);
-    if (!data) return <Spinner />;
+    if (!stored) return <Spinner />;
 
     const people = shiftPeople(staff, shift);
     const records = shiftRecords(attendanceRecords, shift);
+    // I buoni delle sostituzioni si leggono dal turnario, quindi seguono le sue correzioni.
+    const subs = substitutions(records, startDate);
+    const data: MensaData = { ...stored, settings: { ...stored.settings, fundVouchers: stored.settings.fundVouchers + subs.length } };
     const today = localDay(getNow());
     const todayRecord = records.find(r => r.date === today);
     const present = presentPeople(todayRecord, people);
@@ -171,7 +174,7 @@ const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run
                     <div className="space-y-4">
                         <button onClick={() => setTab('new')} className={`${primary} w-full text-lg py-4`}>Nuova spesa</button>
                         <div className="grid grid-cols-2 gap-4">
-                            <button onClick={() => setTab('fund')} className={`${card} text-left`}><span className={label}>Cassa turno</span><span className={`text-2xl md:text-3xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}</span><span className="block text-sm text-slate-500">e {voucherLabel(data.settings.fundVouchers)}</span></button>
+                            <button onClick={() => setTab('fund')} className={`${card} text-left`}><span className={label}>Cassa turno</span><span className={`text-2xl md:text-3xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}</span><span className="block text-sm text-slate-500">+ {voucherLabel(data.settings.fundVouchers)} sulla tessera</span></button>
                             <button onClick={() => setTab('month')} className={`${card} text-left`}><span className={label}>{myDue < 0 ? 'Il mio credito' : 'Devo versare'}</span><span className={`text-2xl md:text-3xl font-black ${myDue < 0 ? 'text-green-700' : 'text-slate-800'}`}>{euro(Math.abs(myDue))}</span>{myDue !== 0 && <span className="block text-sm text-slate-500">cioè {inVouchers(Math.abs(myDue), data.settings.voucherValue)}</span>}</button>
                         </div>
                         <section className={card}>
@@ -197,7 +200,7 @@ const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run
                 )}
                 {tab === 'new' && <MensaExpenseForm people={people} records={records} cards={data.cards} settings={data.settings} startDate={startDate} today={today} onOpenAttendance={onOpenAttendance} onDone={() => setTab('home')} run={run} />}
                 {tab === 'expenses' && <Expenses data={data} level={level} run={run} records={records} />}
-                {tab === 'fund' && <Fund data={data} level={level} run={run} cash={cash} barOrders={barOrders} />}
+                {tab === 'fund' && <Fund data={data} level={level} run={run} cash={cash} barOrders={barOrders} subs={subs} />}
                 {tab === 'balances' && <Balances data={data} level={level} run={run} people={people} records={records} startDate={startDate} />}
                 {tab === 'month' && <MensaMonth data={data} people={people} records={records} startDate={startDate} today={today} shift={shift} cash={cash} run={run} />}
                 {tab === 'settings' && <Settings data={data} level={level} run={run} cash={cash} />}
@@ -268,7 +271,7 @@ const ExpenseRow: React.FC<{ e: MensaExpense; open: boolean; onToggle: () => voi
     );
 };
 
-const Fund: React.FC<SectionProps & { cash: number; barOrders: Order[] }> = ({ data, level, run, cash, barOrders }) => {
+const Fund: React.FC<SectionProps & { cash: number; barOrders: Order[]; subs: ReturnType<typeof substitutions> }> = ({ data, level, run, cash, barOrders, subs }) => {
     const [amountText, setAmountText] = useState('');
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
@@ -284,14 +287,18 @@ const Fund: React.FC<SectionProps & { cash: number; barOrders: Order[] }> = ({ d
         ...data.expenses.map(e => ({ id: e.id, at: e.createdAt, text: `Spesa: ${e.description}`, by: e.by, amount: -e.fundAmount, vouchers: -(e.fundVouchers ?? 0), off: !!e.isCancelled, manual: false }))
             .filter(r => r.amount !== 0 || r.vouchers !== 0),
         ...barOrders.map(o => ({ id: o.id, at: o.timestamp, text: `Bar: ${o.items.map(i => i.product.name).join(', ') || 'acquisto'}`, by: o.staffName ?? 'Cassa', amount: -o.total, vouchers: 0, off: false, manual: false })),
+        ...subs.map(s => ({ id: s.id, at: s.date, text: `Sostituzione: ${s.name}`, by: 'dal turnario', amount: 0, vouchers: 1, off: false, manual: false })),
     ].sort((a, b) => b.at.localeCompare(a.at));
     const invalid = busy || amount === null || amount <= 0;
     return (
         <div className="space-y-4">
             <section className={card}>
-                <span className={label}>In cassa turno</span>
-                <p className={`text-4xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}<span className="text-lg text-slate-500"> e {voucherLabel(data.settings.fundVouchers)}</span></p>
-                <p className="text-xs text-slate-500 mt-1">Gli acquisti al bar fatti con la Cassa Comune del turno si scalano da soli.</p>
+                <h2 className="font-black text-slate-800 mb-2">Cassa turno</h2>
+                <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-3"><span className={label}>💶 Contanti</span><p className={`text-2xl md:text-3xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}</p></div>
+                    <div className="rounded-xl bg-orange-50 border border-orange-200 p-3"><span className={label}>💳 Tessera</span><p className={`text-2xl md:text-3xl font-black ${data.settings.fundVouchers < 0 ? 'text-red-600' : 'text-slate-800'}`}>{voucherLabel(data.settings.fundVouchers)}</p></div>
+                </div>
+                <p className="text-xs text-slate-500 mt-2">Ogni sostituzione nel turnario aggiunge un buono alla tessera. Gli acquisti al bar fatti con la Cassa Comune del turno si scalano dai contanti.</p>
                 <div className="grid sm:grid-cols-2 gap-2 mt-4">
                     <input aria-label="Importo" inputMode="decimal" placeholder="Importo €" value={amountText} onChange={e => setAmountText(e.target.value)} className={field} />
                     <input aria-label="Motivo" maxLength={160} placeholder="Motivo" value={text} onChange={e => setText(e.target.value)} className={field} />
@@ -366,7 +373,7 @@ const Settings: React.FC<SectionProps & { cash: number }> = ({ data, run, cash }
                 <h2 className="font-black text-slate-800 mb-3">Conta della cassa turno</h2>
                 <div className="grid sm:grid-cols-2 gap-3 mb-3">
                     <div><label className={label} htmlFor="mensa-count">Contanti (€)</label><input id="mensa-count" inputMode="decimal" placeholder={cash.toFixed(2).replace('.', ',')} className={field} value={counted} onChange={e => setCounted(e.target.value)} /></div>
-                    <div><label className={label} htmlFor="mensa-count-v">Buoni</label><input id="mensa-count-v" inputMode="numeric" placeholder={String(data.settings.fundVouchers)} className={field} value={countedVouchers} onChange={e => setCountedVouchers(e.target.value)} /></div>
+                    <div><label className={label} htmlFor="mensa-count-v">Buoni sulla tessera</label><input id="mensa-count-v" inputMode="numeric" placeholder={String(data.settings.fundVouchers)} className={field} value={countedVouchers} onChange={e => setCountedVouchers(e.target.value)} /></div>
                 </div>
                 <button className={primary} disabled={c === null || n === null || (c === cash && n === data.settings.fundVouchers)} onClick={async () => { if (await run(() => MensaService.adjustFund(c!, n!), 'Cassa corretta.')) { setCounted(''); setCountedVouchers(''); } }}>Correggi</button>
                 <p className="text-xs text-slate-500 mt-2">Porta la cassa a quello che hai contato e lascia la correzione tra i movimenti.</p>

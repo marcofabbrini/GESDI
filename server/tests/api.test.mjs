@@ -809,8 +809,8 @@ await test('turno: lo cambia solo il Super Admin, e non si aggira con password o
 });
 await test('mensa: conti di spese, annulli, correzioni e cassa', async () => {
     assert.equal(await fund(b1), 50); assert.equal(await cardOf(b1, 'mb1'), 0);
-    const e = await b1.call('mensa.expense.add', { date: today, amount: 40.5, splits: [{ personId: 'mb1', amount: 14.5 }, { personId: 'TESSERA_TURNO', amount: 20.5 }] });
-    assert.equal(await fund(b1), 44.5); assert.equal(await cardOf(b1, 'mb1'), -14.5); assert.equal(await cardOf(b1, 'TESSERA_TURNO'), -20.5);
+    const e = await b1.call('mensa.expense.add', { date: today, amount: 40.5, splits: [{ personId: 'mb1', amount: 14.5 }, { personId: 'mb2', amount: 20.5 }] });
+    assert.equal(await fund(b1), 44.5); assert.equal(await cardOf(b1, 'mb1'), -14.5); assert.equal(await cardOf(b1, 'mb2'), -20.5);
     assert.equal((await b1.call('mensa.expense.update', { id: e.id, date: today, amount: 45.5 })).status, 403);
     assert.equal((await b2.call('mensa.expense.update', { id: e.id, date: today, amount: 45.5 })).status, 200);
     assert.equal(await fund(b1), 39.5);
@@ -838,8 +838,13 @@ await test('mensa: quanto si deve segue le presenze del turnario', async () => {
     await rec({ mb1: 'present', mb2: 'rest', sub_1: 'present' });
     await b2.call('mensa.card', { personId: 'mb1', due: 70 });
     assert.equal(await cardOf(b1, 'mb1'), 63); // 63 + una presenza da 7 = 70 da versare
-    await b2.call('mensa.card', { personId: 'TESSERA_TURNO', due: 28 }); assert.equal(await cardOf(b1, 'TESSERA_TURNO'), 21);
     await b2.call('mensa.card', { personId: 'mb2', due: 28 }); assert.equal(await cardOf(b1, 'mb2'), 28); // riposo: non paga
+    // la sostituzione mette un buono sulla tessera della cassa, che si può spendere; se sparisce dal turnario sparisce anche il buono
+    const buy = () => b1.call('mensa.expense.add', { date: today, amount: 7, fundVouchers: 1 });
+    const e = await buy(); assert.equal(e.status, 200, e.message); assert.equal((await buy()).status, 422);
+    await b1.call('mensa.expense.cancel', { id: e.id });
+    await rec({ mb1: 'present', mb2: 'rest', sub_1: 'absent' }); assert.equal((await buy()).status, 422);
+    await rec({ mb1: 'present', mb2: 'rest', sub_1: 'present' });
 });
 await test('mensa: a fine mese si paga in buoni o contanti, con traccia e annullo', async () => {
     await b2.call('mensa.card', { personId: 'mb1', due: 56 });
@@ -856,7 +861,7 @@ await test('mensa: a fine mese si paga in buoni o contanti, con traccia e annull
     assert.equal(m.data.by.length > 0, true); assert.equal(m.data.month, month);
     // i buoni lasciati in cassa pagano una spesa, ma non più di quanti ce ne sono
     const buy = n => b1.call('mensa.expense.add', { date: today, amount: n * value, fundVouchers: n });
-    assert.equal((await buy(v0 + 4)).status, 422);
+    assert.equal((await buy(v0 + 5)).status, 422); // 3 pagati più 1 della sostituzione
     const e = await buy(2); assert.equal(e.status, 200); assert.equal((await cfg()).fundVouchers, v0 + 1); assert.equal(await fund(b1), cash + 14);
     await b1.call('mensa.expense.cancel', { id: e.id }); assert.equal((await cfg()).fundVouchers, v0 + 3);
     await b2.call('mensa.movement.cancel', { id: m.id }); await b2.call('mensa.movement.cancel', { id: m.id });
@@ -875,7 +880,7 @@ await test('mensa: gli acquisti al bar della cassa del turno contano nel saldo c
     const ts = new Date().toISOString();
     assert.equal((await b1.commit([set('orders', 'mb-o1', { staffId: till, total: 12.5, timestamp: ts, items: [], tillId: 'TB' }), set('orders', 'mb-o2', { staffId: till, total: 99, timestamp: ts, items: [], tillId: 'TB', isDeleted: true }), set('orders', 'mb-o3', { staffId: 'mb1', total: 7, timestamp: ts, items: [], tillId: 'TB' })])).status, 200);
     await b2.call('mensa.fund.adjust', { balance: 100, vouchers: 6 });
-    assert.equal(await fund(b1), 112.5); assert.equal((await b1.query('mensa_settings'))[0].data.fundVouchers, 6); // 112,50 meno 12,50 spesi al bar
+    assert.equal(await fund(b1), 112.5); assert.equal((await b1.query('mensa_settings'))[0].data.fundVouchers, 5); // 6 contati = 5 + 1 sostituzione; 112,50 meno 12,50 spesi al bar
 });
 await test('mensa: spegnerla nasconde i dati senza cancellarli', async () => {
     const before = await fund(b1);

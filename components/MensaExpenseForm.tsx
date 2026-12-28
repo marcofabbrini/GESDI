@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { AttendanceRecord, MensaCard, MensaSettings, StaffMember } from '../types';
 import { MensaService } from '../services/mensaService';
-import { amountDue, amountInput, cents, compressPhoto, dayLabel, euro, MensaPerson, parseAmount, presentPeople, SOSTITUZIONI, voucherLabel } from '../utils/mensa';
+import { amountDue, amountInput, cents, compressPhoto, dayLabel, euro, parseAmount, presentPeople, voucherLabel } from '../utils/mensa';
 import { useScrollTop } from '../utils/useScrollTop';
 
 interface Props {
@@ -53,11 +53,8 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
     const [wantedVouchers, setWantedVouchers] = useState(0);
     const [saving, setSaving] = useState(false);
     const value = settings.voucherValue;
-    const payers: MensaPerson[] = [
-        ...eating.filter(p => !p.isSubstitute),
-        // Le sostituzioni hanno un conto unico.
-        ...(eating.some(p => p.isSubstitute) ? [{ id: SOSTITUZIONI, name: 'Sostituzioni' }] : []),
-    ];
+    // Paga chi è del turno: per le sostituzioni c'è la tessera della cassa.
+    const payers = eating.filter(p => !p.isSubstitute);
     const splits = payers.filter(p => p.id in paid).map(p => ({ personId: p.id, name: p.name, amount: parseAmount(paid[p.id]) ?? 0 }));
     const covered = cents(splits.reduce((n, s) => n + s.amount, 0));
     const rest = cents((amount ?? 0) - covered);
@@ -135,7 +132,7 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
                             <p className="text-sm text-slate-600 mt-4 mb-2">A tavola ci sono i {eating.length} presenti del turnario. Se manca o c'è qualcuno di troppo, <button onClick={onOpenAttendance} className="font-bold text-orange-700 underline">correggi le Presenze</button>.</p>
                             <ul className="grid sm:grid-cols-2 gap-2">
                                 {eating.map(p => (
-                                    <li key={p.id} className="rounded-lg border-2 border-orange-200 bg-orange-50 px-3 py-3 font-bold text-slate-800 truncate">{p.name}{p.isSubstitute && <span className="block text-[11px] font-medium text-slate-500">Sostituzione</span>}</li>
+                                    <li key={p.id} className="rounded-lg border-2 border-orange-200 bg-orange-50 px-3 py-3 font-bold text-slate-800 truncate">{p.name}{p.isSubstitute && <span className="block text-[11px] font-medium text-slate-500">Sostituzione: un buono sulla tessera della cassa</span>}</li>
                                 ))}
                             </ul>
                         </>
@@ -226,13 +223,13 @@ const MensaExpenseForm: React.FC<Props> = ({ people, records, cards, settings, s
                     <p className="font-bold">{rest < 0 ? `Gli importi superano il totale di ${euro(-rest)}` : rest > 0 ? `Differenza pagata con la cassa turno: ${euro(rest)}` : 'Pagata per intero, la cassa turno non mette niente'}</p>
                     {step === 2 && maxVouchers > 0 && (
                         <div className="flex items-center gap-3 mt-2">
-                            <span className="flex-1">Di cui in buoni presi dalla cassa ({settings.fundVouchers} disponibili)</span>
+                            <span className="flex-1">Di cui con la tessera buoni ({settings.fundVouchers} disponibili)</span>
                             <button onClick={() => setWantedVouchers(fundVouchers - 1)} disabled={fundVouchers === 0} aria-label="Un buono della cassa in meno" className="w-10 h-10 rounded-full bg-white font-black text-lg disabled:opacity-30">−</button>
                             <b className="w-5 text-center">{fundVouchers}</b>
                             <button onClick={() => setWantedVouchers(fundVouchers + 1)} disabled={fundVouchers >= maxVouchers} aria-label="Un buono della cassa in più" className="w-10 h-10 rounded-full bg-orange-500 text-white font-black text-lg disabled:opacity-30">+</button>
                         </div>
                     )}
-                    {fundVouchers > 0 && <p className="mt-1">{voucherLabel(fundVouchers)} e {euro(fundCash)} in contanti</p>}
+                    {fundVouchers > 0 && <p className="mt-1">{voucherLabel(fundVouchers)} dalla tessera e {euro(fundCash)} in contanti</p>}
                 </div>
             )}
 
