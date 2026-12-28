@@ -136,6 +136,27 @@ const AccessPanel: React.FC<{ access: Partial<Record<Shift, MensaAccess>>; run: 
     </section>
 );
 
+/** Primo avvio di un turno: quanto c'è già in cassa, in contanti e in buoni. */
+const FirstStart: React.FC<{ shift: Shift; canEdit: boolean; run: Run }> = ({ shift, canEdit, run }) => {
+    const [cashText, setCashText] = useState('');
+    const [vouchersText, setVouchersText] = useState('');
+    const cash = parseAmount(cashText);
+    const vouchers = /^\d+$/.test(vouchersText.trim()) ? Number(vouchersText) : null;
+    return (
+        <section className="bg-orange-50 border-2 border-orange-300 rounded-xl p-4 md:p-6">
+            <h2 className="font-black text-slate-800">Primo avvio: cassa del turno {shift.toUpperCase()}</h2>
+            {!canEdit ? <p className="text-sm text-slate-600 mt-1">Un admin del turno deve ancora inserire il fondo cassa e i buoni iniziali.</p> : <>
+                <p className="text-sm text-slate-600 mt-1 mb-3">Conta quello che c'è adesso in cassa e scrivilo qui. Se non c'è niente, metti 0.</p>
+                <div className="grid sm:grid-cols-2 gap-3 mb-3">
+                    <div><label className={label} htmlFor="mensa-open-cash">Fondo cassa in contanti (€)</label><input id="mensa-open-cash" inputMode="decimal" className={field} value={cashText} onChange={e => setCashText(e.target.value)} /></div>
+                    <div><label className={label} htmlFor="mensa-open-vouchers">Buoni sulla tessera</label><input id="mensa-open-vouchers" inputMode="numeric" className={field} value={vouchersText} onChange={e => setVouchersText(e.target.value)} /></div>
+                </div>
+                <button className={primary} disabled={cash === null || cash < 0 || vouchers === null} onClick={() => run(() => MensaService.openFund(cash!, vouchers!), 'Fondo iniziale registrato.')}>Salva il fondo iniziale</button>
+            </>}
+        </section>
+    );
+};
+
 interface SectionProps { data: MensaData; level: number; run: Run }
 
 const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run: Run; onOpenAttendance: () => void; superPanel: React.ReactNode }> = ({ shift, startDate, level, run, onOpenAttendance, superPanel }) => {
@@ -173,6 +194,7 @@ const MensaShift: React.FC<{ shift: Shift; startDate: string; level: number; run
             <main className="p-4 md:p-8 max-w-5xl mx-auto w-full print:p-0 print:max-w-none">
                 {tab === 'home' && (
                     <div className="space-y-4">
+                        {!data.settings.opened && <FirstStart shift={shift} canEdit={level >= 2} run={run} />}
                         <button onClick={() => setTab('new')} className={`${primary} w-full text-lg py-4`}>Nuova spesa</button>
                         <div className="grid grid-cols-2 gap-4">
                             <button onClick={() => setTab('fund')} className={`${card} text-left`}><span className={label}>Cassa turno</span><span className={`text-2xl md:text-3xl font-black ${cash < 0 ? 'text-red-600' : 'text-slate-800'}`}>{euro(cash)}</span><span className="block text-sm text-slate-500">+ {voucherLabel(data.settings.fundVouchers)} sulla tessera</span></button>

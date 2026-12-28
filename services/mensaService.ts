@@ -40,6 +40,8 @@ export const MensaService = {
     addMovement: (type: 'DEPOSIT' | 'WITHDRAWAL', amount: number, description: string) => act('movement.add', { type, amount, description }),
     cancelMovement: (id: string) => act('movement.cancel', { id }),
     deleteMovement: (id: string) => act('movement.delete', { id }),
+    /** Primo avvio: contanti e buoni che ci sono in cassa. */
+    openFund: (balance: number, vouchers: number) => act('fund.open', { balance, vouchers }),
     adjustFund: (balance: number, vouchers: number) => act('fund.adjust', { balance, vouchers }),
     /** Pagamento di fine mese: buoni e contanti lasciati in cassa turno. */
     addPayment: (personId: string, month: string, vouchers: number, cash: number) => act('payment.add', { personId, month, vouchers, cash }),

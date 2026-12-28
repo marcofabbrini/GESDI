@@ -882,6 +882,19 @@ await test('mensa: gli acquisti al bar della cassa del turno contano nel saldo c
     await b2.call('mensa.fund.adjust', { balance: 100, vouchers: 6 });
     assert.equal(await fund(b1), 112.5); assert.equal((await b1.query('mensa_settings'))[0].data.fundVouchers, 5); // 6 contati = 5 + 1 sostituzione; 112,50 meno 12,50 spesi al bar
 });
+await test('mensa: al primo avvio ogni turno inserisce il suo fondo cassa e i suoi buoni, una volta sola', async () => {
+    const cfg = async c => (await c.query('mensa_settings'))[0].data;
+    const std = await (async () => { await mSuper.commit([set('staff', 'mc2', { name: 'Cino Ci', username: 'mc2', password: 'mc2pw', role: 'standard', shift: 'c' })]); return loginAs('mc2', 'mc2pw'); })();
+    assert.equal((await std.call('mensa.fund.open', { balance: 80, vouchers: 4 })).status, 403);
+    const before = await fund(b1);
+    const o = await c1.call('mensa.fund.open', { balance: 80.5, vouchers: 4 }); assert.equal(o.status, 200, o.message);
+    assert.equal(await fund(c1), 80.5); assert.equal((await cfg(c1)).fundVouchers, 4);
+    assert.equal((await c1.query('mensa_movements'))[0].data.description, 'Fondo iniziale');
+    assert.equal((await c1.call('mensa.fund.open', { balance: 1, vouchers: 1 })).status, 422);
+    assert.equal(await fund(b1), before); // gli altri turni non cambiano
+    // cassa vuota: vale lo stesso come inserita
+    assert.equal((await a1.call('mensa.fund.open', { balance: 0, vouchers: 0 })).status, 200); assert.equal((await cfg(a1)).opened, true);
+});
 await test('mensa: importazione dalla vecchia app', async () => {
     const img = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(50)]).toString('base64');
     const old = { id: 'e1', date: '2026-01-10', amount: 40, description: 'Vecchia', items: ['pane'], splits: [{ personId: 'mc1', amount: 14 }], fundAmount: 19, fundVouchers: 1, participants: ['mc1', 'sub_1'], by: 'Tizio', createdAt: '2026-01-10T10:00:00Z', receipts: [img] };

@@ -433,6 +433,8 @@ export interface MensaAccess {
 /** Cassa turno: contanti (al lordo degli acquisti al bar, vedi barPurchases) e buoni lasciati dalle persone. */
 export interface MensaSettings {
     voucherValue: number; fundBalance: number; fundVouchers: number;
+    /** Fondo iniziale già inserito (o portato dalla vecchia app). */
+    opened?: boolean;
     /** Valori del buono nel tempo, dal più vecchio: ogni presenza costa quello del suo giorno. */
     values?: { from: string; value: number }[];
 }

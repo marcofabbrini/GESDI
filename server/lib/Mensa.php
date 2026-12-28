@@ -76,6 +76,9 @@ final class Mensa
             case 'fund.adjust':
                 self::need($level, 2);
                 return self::tx(static fn() => self::adjustFund($b, $who));
+            case 'fund.open':
+                self::need($level, 2);
+                return self::tx(static fn() => self::openFund($b, $who));
             case 'settings':
                 self::need($level, 2);
                 return self::tx(static fn() => self::saveSettings($b));
@@ -478,12 +481,12 @@ final class Mensa
 
     // --- Cassa turno ---------------------------------------------------------
 
-    private static function movement(float $signed, string $type, string $description, array $who, int $vouchers = 0): void
+    private static function movement(float $signed, string $type, string $description, array $who, int $vouchers = 0, bool $opening = false): void
     {
         self::write([['op' => 'set', 'c' => 'mensa_movements', 'id' => self::newId(), 'data' => [
             'date' => self::now(), 'amount' => $signed, 'type' => $type, 'description' => $description,
             'by' => $who['name'], 'byId' => $who['id'],
-        ] + ($vouchers !== 0 ? ['vouchers' => $vouchers] : [])]]);
+        ] + ($vouchers !== 0 ? ['vouchers' => $vouchers] : []) + ($opening ? ['opening' => true] : [])]]);
         self::moveFund($signed);
         self::moveFundVouchers($vouchers);
     }
@@ -573,8 +576,19 @@ final class Mensa
         return round($sum, 2);
     }
 
+    /** Primo avvio: chi gestisce il turno scrive i contanti e i buoni che ci sono davvero in cassa. Una volta sola, poi si usa la conta. */
+    private static function openFund(stdClass $b, array $who): array
+    {
+        if (!empty(self::config()->opened)) {
+            self::bad('Il fondo iniziale è già stato inserito: per correggerlo usa la conta della cassa nelle Impostazioni.');
+        }
+        self::write([['op' => 'update', 'c' => 'mensa_settings', 'id' => 'config', 'data' => ['opened' => true]]]);
+        $b->description = 'Fondo iniziale';
+        return self::adjustFund($b, $who, true);
+    }
+
     /** Porta contanti e buoni in cassa alle quantità contate, lasciando traccia della correzione. */
-    private static function adjustFund(stdClass $b, array $who): array
+    private static function adjustFund(stdClass $b, array $who, bool $first = false): array
     {
         $target = self::money($b->balance ?? null, false);
         $cfg = self::config();
@@ -588,7 +602,7 @@ final class Mensa
         if ($diff === 0.0 && $extra === 0) {
             return ['changed' => false];
         }
-        self::movement($diff, 'ADJUST', self::text($b->description ?? null, 160, 'Correzione saldo'), $who, $extra);
+        self::movement($diff, 'ADJUST', self::text($b->description ?? null, 160, 'Correzione saldo'), $who, $extra, $first);
         return ['changed' => true];
     }
 
@@ -628,7 +642,8 @@ final class Mensa
         $writes = [];
         foreach (['mensa_expenses', 'mensa_movements'] as $c) {
             foreach (Store::loadCollection($c) as $row) {
-                if (empty($row['data']->imported)) {
+                // Anche il fondo del primo avvio: lo sostituisce il saldo importato.
+                if (empty($row['data']->imported) && empty($row['data']->opening)) {
                     continue;
                 }
                 $writes[] = ['op' => 'delete', 'c' => $c, 'id' => $row['id']];
@@ -647,7 +662,7 @@ final class Mensa
     {
         foreach (['mensa_expenses', 'mensa_movements'] as $c) {
             foreach (Store::loadCollection($c) as $row) {
-                if (empty($row['data']->imported) && empty($row['data']->isCancelled)) {
+                if (empty($row['data']->imported) && empty($row['data']->opening) && empty($row['data']->isCancelled)) {
                     self::bad('Il turno ha già registrato spese o movimenti in GESDI: importare adesso cancellerebbe i loro effetti sui saldi.');
                 }
             }
@@ -720,7 +735,7 @@ final class Mensa
             'description' => 'Saldo iniziale portato dalla vecchia app', 'by' => $who['name'], 'byId' => $who['id'], 'imported' => true,
         ]];
         $writes[] = ['op' => 'set', 'c' => 'mensa_settings', 'id' => 'config', 'data' => [
-            'voucherValue' => $value, 'values' => [(object) ['from' => '2000-01-01', 'value' => $value]], 'fundBalance' => $cash, 'fundVouchers' => $vouchers,
+            'voucherValue' => $value, 'values' => [(object) ['from' => '2000-01-01', 'value' => $value]], 'fundBalance' => $cash, 'fundVouchers' => $vouchers, 'opened' => true,
         ]];
         $writes[] = ['op' => 'update', 'c' => 'mensa_access', 'id' => (string) ShiftScope::shift(), 'data' => ['startDate' => $start]];
         self::write($writes);
