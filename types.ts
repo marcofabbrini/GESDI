@@ -416,3 +416,55 @@ export interface LotteryTicket {
 export interface AuthUser {
     email?: string | null;
 }
+
+// --- Mensa di turno -----------------------------------------------------------
+
+/** Attivazione della mensa per un turno: la chiede una persona del turno, la concede il Super Admin. */
+export interface MensaAccess {
+    status: 'requested' | 'active' | 'off';
+    requestedBy?: string;
+    requestedAt?: string;
+    decidedBy?: string;
+    decidedAt?: string;
+    /** I buoni si contano dalle presenze di questo giorno in poi. */
+    startDate?: string;
+}
+
+export interface MensaSettings { voucherValue: number; fundBalance: number }
+
+/** `vouchers` va sommato alle presenze del turnario: vedi voucherBalance in utils/mensa.ts */
+export interface MensaCard { name: string; vouchers: number }
+
+export interface MensaExpense {
+    id: string;
+    date: string;
+    amount: number;
+    description: string;
+    items: string[];
+    splits: { personId: string; name: string; vouchers: number; amount: number }[];
+    participants: { personId: string; name: string }[];
+    /** Positivo: pagato dalla cassa turno. Negativo: eccedenza dei buoni versata in cassa. */
+    fundAmount: number;
+    /** Numero di foto dello scontrino. */
+    receipts: number;
+    by: string;
+    byId: string;
+    createdAt: string;
+    isCancelled?: boolean;
+    cancelledBy?: string;
+    cancelledAt?: string;
+}
+
+export interface MensaMovement {
+    id: string;
+    date: string;
+    /** Con segno: positivo = entrata. */
+    amount: number;
+    type: 'DEPOSIT' | 'WITHDRAWAL' | 'ADJUST';
+    description: string;
+    by: string;
+    byId: string;
+    isCancelled?: boolean;
+    cancelledBy?: string;
+    cancelledAt?: string;
+}

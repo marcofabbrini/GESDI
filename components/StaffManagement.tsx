@@ -90,6 +90,10 @@ const StaffManagement: React.FC<StaffManagementProps> = ({ staff, onAddStaff, on
     // Determine current user's max promotion level
     const currentUserRoleLevel = availableRoles.find(r => r.id === (activeBarUser?.role || 'standard'))?.level || 1;
 
+    // Il turno apre dati riservati (mensa): lo assegna solo il Super Admin. Gli altri creano persone solo nel proprio.
+    const canSetShift = activeBarUser?.role === 'super-admin';
+    const ownShift: Shift = activeBarUser?.shift ?? 'a';
+
     const filteredRoles = availableRoles.filter(r => {
         // Can only assign roles lower or equal to own level
         if (r.level > currentUserRoleLevel) return false;
@@ -104,7 +108,7 @@ const StaffManagement: React.FC<StaffManagementProps> = ({ staff, onAddStaff, on
         setName('');
         setUsername('');
         setGrade('');
-        setShift('a');
+        setShift(canSetShift ? 'a' : ownShift);
         setRcSubGroup(1);
         setIcon('');
         setPhotoUrl('');
@@ -238,7 +242,7 @@ const StaffManagement: React.FC<StaffManagementProps> = ({ staff, onAddStaff, on
             handleCloseModal();
         } catch (error) { 
             console.error(error); 
-            alert(error instanceof ApiError && error.status === 409
+            alert(error instanceof ApiError && (error.status === 409 || error.status === 403)
                 ? error.message
                 : "Errore nel salvataggio. L'immagine potrebbe essere troppo grande, prova un'altra foto."); 
         }
@@ -340,12 +344,13 @@ const StaffManagement: React.FC<StaffManagementProps> = ({ staff, onAddStaff, on
 
                                         <div>
                                             <label className="text-xs font-bold text-slate-500 uppercase">Turno</label>
-                                            <select value={shift} onChange={(e) => setShift(e.target.value as Shift)} className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5 font-bold uppercase">
+                                            <select value={shift} disabled={!canSetShift} onChange={(e) => setShift(e.target.value as Shift)} className="w-full mt-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5 font-bold uppercase disabled:opacity-60">
                                                 <option value="a">A</option>
                                                 <option value="b">B</option>
                                                 <option value="c">C</option>
                                                 <option value="d">D</option>
                                             </select>
+                                            {!canSetShift && <p className="text-[11px] text-slate-500 mt-1">Lo cambia solo il Super Admin.</p>}
                                         </div>
                                     )}
                                     

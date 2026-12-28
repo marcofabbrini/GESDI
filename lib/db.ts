@@ -473,7 +473,7 @@ export const db = {
 // ---------------------------------------------------------------------------
 
 /** Sede (distaccamento) della sessione corrente. */
-export type ModuleId = 'bar' | 'games' | 'calendar' | 'vehicle_booking' | 'operational_vehicles' | 'laundry' | 'interventions';
+export type ModuleId = 'bar' | 'games' | 'calendar' | 'vehicle_booking' | 'operational_vehicles' | 'laundry' | 'interventions' | 'mensa';
 export interface TenantConfig {
     modules: Record<ModuleId, boolean>;
     displayName: string;
