@@ -4,7 +4,8 @@ declare(strict_types=1);
 /** Chiamata server-side a Google Gemini (la chiave API non lascia mai il server). */
 final class Gemini
 {
-    public static function generate(string $prompt): string
+    /** @param string|null $jpegBase64 foto da analizzare insieme al testo */
+    public static function generate(string $prompt, ?string $jpegBase64 = null): string
     {
         $key = trim((string) Config::get('gemini_api_key', ''));
         if ($key === '') {
@@ -19,6 +20,9 @@ final class Gemini
         $model = preg_replace('/[^A-Za-z0-9._\-]/', '', (string) Config::get('gemini_model', 'gemini-3-flash-preview'));
         $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent';
 
+        $parts = $jpegBase64 === null ? [] : [['inlineData' => ['mimeType' => 'image/jpeg', 'data' => $jpegBase64]]];
+        $parts[] = ['text' => $prompt];
+
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
@@ -26,7 +30,7 @@ final class Gemini
             CURLOPT_TIMEOUT => 60,
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-goog-api-key: ' . $key],
-            CURLOPT_POSTFIELDS => json_encode(['contents' => [['parts' => [['text' => $prompt]]]]], JSON_UNESCAPED_UNICODE),
+            CURLOPT_POSTFIELDS => json_encode(['contents' => [['parts' => $parts]]], JSON_UNESCAPED_UNICODE),
         ]);
         $resp = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);

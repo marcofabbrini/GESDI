@@ -416,3 +416,75 @@ export interface LotteryTicket {
 export interface AuthUser {
     email?: string | null;
 }
+
+// --- Mensa di turno -----------------------------------------------------------
+
+/** Attivazione della mensa per un turno: la chiede una persona del turno, la concede il Super Admin. */
+export interface MensaAccess {
+    status: 'requested' | 'active' | 'off';
+    requestedBy?: string;
+    requestedAt?: string;
+    decidedBy?: string;
+    decidedAt?: string;
+    /** I buoni si contano dalle presenze di questo giorno in poi. */
+    startDate?: string;
+}
+
+/** Cassa turno: contanti (al lordo degli acquisti al bar, vedi barPurchases) e buoni lasciati dalle persone. */
+export interface MensaSettings {
+    voucherValue: number; fundBalance: number; fundVouchers: number;
+    /** Fondo iniziale già inserito (o portato dalla vecchia app). */
+    opened?: boolean;
+    /** Valori del buono nel tempo, dal più vecchio: ogni presenza costa quello del suo giorno. */
+    values?: { from: string; value: number }[];
+}
+
+/** `offset` (euro) va sommato al costo delle presenze del turnario: vedi amountDue in utils/mensa.ts */
+export interface MensaCard { name: string; offset: number }
+
+export interface MensaExpense {
+    id: string;
+    date: string;
+    amount: number;
+    description: string;
+    items: string[];
+    /** Chi ha pagato e quanto, in buoni o contanti. */
+    splits: { personId: string; name: string; amount: number }[];
+    participants: { personId: string; name: string }[];
+    /** Differenza pagata dalla cassa turno: contanti e buoni. */
+    fundAmount: number;
+    fundVouchers: number;
+    /** Numero di foto dello scontrino. */
+    receipts: number;
+    by: string;
+    byId: string;
+    createdAt: string;
+    /** Portata dalla vecchia app: si consulta e basta, i saldi iniziali la comprendono già. */
+    imported?: boolean;
+    isCancelled?: boolean;
+    cancelledBy?: string;
+    cancelledAt?: string;
+}
+
+export interface MensaMovement {
+    id: string;
+    date: string;
+    /** Con segno: positivo = entrata. */
+    amount: number;
+    type: 'DEPOSIT' | 'WITHDRAWAL' | 'ADJUST' | 'PAYMENT';
+    /** Buoni entrati (o usciti) dalla cassa turno. */
+    vouchers?: number;
+    /** Solo per i pagamenti di fine mese. */
+    personId?: string;
+    month?: string;
+    /** Valore in euro di buoni e contanti insieme. */
+    total?: number;
+    description: string;
+    by: string;
+    byId: string;
+    /** Portata dalla vecchia app: si consulta e basta, i saldi iniziali la comprendono già. */
+    imported?: boolean;
+    isCancelled?: boolean;
+    cancelledBy?: string;
+    cancelledAt?: string;
+}

@@ -202,6 +202,7 @@ all'utente collegato, quindi una sede non può leggere né scrivere i dati di un
 | Mezzi operativi e controlli | mezzi operativi e relativi controlli |
 | Lavanderia | capi, consegne, spedizioni |
 | Interventi | interventi, tipologie, ufficiali di servizio |
+| Mensa di turno | presenze da pagare, spese, buoni pasto e cassa di ogni turno (richiede il bar: usa il turnario delle presenze) |
 
 Presenze, personale, promemoria e impostazioni generali sono sempre attivi. Uno strumento spento sparisce dalla home e
 dall'area Admin, e il **server** lo applica davvero: le sue raccolte risultano vuote e le scritture sono rifiutate
@@ -210,6 +211,26 @@ dall'area Admin, e il **server** lo applica davvero: le sue raccolte risultano v
 La sede principale, finché non si salva una sua configurazione, ha tutti gli strumenti, i comuni e il meteo di
 Montepulciano e l'email lavanderia storica. Il nome della sede, i comuni di intervento, il meteo e l'email della lavanderia
 sono per sede; il logo e i colori sono ancora quelli comuni.
+
+### Mensa di turno
+
+- **Riservatezza:** ogni turno vede solo la propria mensa, admin e Super Admin compresi. Il turno lo ricava il server
+  dalla persona collegata; chi non ha una password, le casse e chi lavora su un'altra sede non entrano.
+- **Turno delle persone:** lo cambia solo il Super Admin. Gli altri admin creano persone solo nel proprio turno e non
+  possono reimpostare la password di chi è in un altro turno.
+- **Attivazione:** la mensa di un turno parte spenta. Una persona del turno la chiede dalla sezione Mensa, il Super Admin la approva.
+- **Conto di ognuno:** ogni presenza nel turnario dal giorno di attivazione costa un buono. Si paga facendo la spesa
+  (si indica chi ha pagato e quanto, la differenza la mette la cassa turno) oppure a fine mese, in buoni o in contanti
+  (*Mensa → Fine mese*). Ogni pagamento resta tra i movimenti con chi l'ha registrato. Se una presenza viene corretta il
+  conto segue; le spese già registrate non cambiano.
+- **Cassa turno:** contiene contanti e una tessera con i buoni. Ogni sostituzione nel turnario aggiunge da sola un buono alla tessera. Gli acquisti al bar fatti con l'utente "Cassa" del turno si scalano da soli
+  dal giorno di attivazione.
+- **Primo avvio:** la prima volta la Home della mensa chiede a un admin (o responsabile) del turno i contanti e i buoni che ci sono in cassa.
+- **Dati della vecchia app:** `node tools/export-mensa.mjs --project … --api-key …` prepara un file (contiene nomi e scontrini: non va messo nel
+  repository, che è pubblico). Il Super Admin lo carica da *Mensa → Home → Importa dalla vecchia app*, controlla nomi e saldi e conferma. Lo storico
+  resta consultabile ma non modificabile. Si può ripetere finché il turno non registra spese o movimenti in GESDI.
+- **Sedi con strumenti già configurati:** la mensa va accesa in *Admin → Sedi*, non compare da sola.
+- **Permessi:** tutti registrano e annullano spese e movimenti; dal livello 2 si correggono spese, saldi e valore del buono; dal 3 si elimina.
 
 Per i test: la chiave facoltativa `login_max_per_ip` in `config.php` alza il limite di tentativi di accesso per indirizzo IP (di base 30).
 

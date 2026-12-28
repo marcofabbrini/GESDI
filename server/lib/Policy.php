@@ -100,6 +100,11 @@ final class Policy
             self::deny('Modulo non attivo per questa sede.');
         }
 
+        if (str_starts_with($c, 'mensa_')) {
+            // I conti della mensa passano solo dalle azioni mensa.* (vedi Mensa.php).
+            self::deny('I dati della mensa si modificano solo dalla sezione Mensa.');
+        }
+
         switch ($c) {
             case 'admins':
                 if ($myLevel < 4) {
@@ -232,6 +237,7 @@ final class Policy
             return;
         }
         $newLevel = self::userLevel($new);
+        self::authorizeShift($actor, $myLevel, $isSelf, $existing, $new);
 
         if ($existing === null) {
             // Creazione nuovo utente.
@@ -261,6 +267,40 @@ final class Policy
         }
 
         self::deny('Permessi insufficienti per modificare questo utente.');
+    }
+
+    /**
+     * Il turno dà accesso ai dati riservati (mensa): lo assegna solo il Super Admin.
+     * Per lo stesso motivo chi non è Super Admin non può creare utenti in un altro turno né impostare
+     * la password di chi è di un altro turno: potrebbe entrare al suo posto.
+     */
+    private static function authorizeShift(array $actor, int $myLevel, bool $isSelf, ?stdClass $existing, stdClass $new): void
+    {
+        if ($myLevel >= 4) {
+            return;
+        }
+        $mine = ShiftScope::normalize($actor['data']->shift ?? null);
+        $newShift = ShiftScope::normalize($new->shift ?? null);
+        if ($existing === null) {
+            if ($newShift !== $mine) {
+                self::deny('Puoi creare utenti solo nel tuo turno: gli altri li crea il Super Admin.');
+            }
+            return;
+        }
+        $oldShift = ShiftScope::normalize($existing->shift ?? null);
+        if ($newShift !== $oldShift) {
+            self::deny('Solo il Super Admin può cambiare il turno di un utente.');
+        }
+        $oldPw = (string) ($existing->password ?? '');
+        if ((string) ($new->password ?? '') === $oldPw) {
+            return;
+        }
+        if (!$isSelf && $oldShift !== $mine) {
+            self::deny('Solo il Super Admin può cambiare la password di chi è di un altro turno.');
+        }
+        if ($isSelf && $oldPw === '') {
+            self::deny('La prima password va impostata da un amministratore del tuo turno o dal Super Admin.');
+        }
     }
 
     /** Nominativo normalizzato per il confronto (senza maiuscole né spazi doppi). */

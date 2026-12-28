@@ -63,6 +63,7 @@ final class Auth
             self::$tenant['home'] = ['id' => $homeId, 'name' => (string) $homeRow['name']];
         }
         self::$tenant['canSwitch'] = $platform;
+        ShiftScope::setFromUser($userData, Tenant::current() === $homeId);
     }
 
     /** Solo il Super Admin della sede predefinita gestisce le sedi (anche mentre lavora su un'altra). */
@@ -258,6 +259,7 @@ final class Auth
 
         self::$homeId = Tenant::current();
         self::$tenant['canSwitch'] = self::isPlatformAdmin(self::$homeId, $user['data'] ?? $staff);
+        ShiftScope::setFromUser($user['data'] ?? $staff, true);
         return self::$current = ['id' => $id, 'data' => $user['data'] ?? $staff];
     }
 
@@ -269,6 +271,7 @@ final class Auth
         }
         self::setCookie('', time() - 3600);
         self::$current = null;
+        ShiftScope::clear();
     }
 
     // --- Protezione contro tentativi ripetuti --------------------------------

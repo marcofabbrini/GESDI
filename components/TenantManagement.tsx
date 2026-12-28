@@ -6,7 +6,7 @@ import { TenantApi, TenantSummary, TenantConfig, ModuleDef, ModuleId, ApiError }
  * Ogni sede ha i propri dati, il proprio Super Admin e i propri moduli attivi.
  */
 
-const MODULE_ORDER: ModuleId[] = ['bar', 'games', 'calendar', 'vehicle_booking', 'operational_vehicles', 'laundry', 'interventions'];
+const MODULE_ORDER: ModuleId[] = ['bar', 'games', 'calendar', 'vehicle_booking', 'operational_vehicles', 'laundry', 'interventions', 'mensa'];
 
 interface FormState {
     id: string;

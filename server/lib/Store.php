@@ -38,12 +38,12 @@ final class Store
     /** @return array{data:stdClass,version:int}|null */
     public static function loadDoc(string $c, string $id, bool $lock = false): ?array
     {
-        if (!Modules::isEnabled($c)) {
+        if (!Modules::isEnabled($c) || ($p = ShiftScope::physical($c)) === null) {
             return null;
         }
         $row = Db::one(
             'SELECT data, version FROM gd_documents WHERE tenant_id = ? AND collection = ? AND doc_id = ?' . ($lock ? Db::forUpdate() : ''),
-            [Tenant::id(), $c, $id]
+            [Tenant::id(), $p, $id]
         );
         if ($row === null) {
             return null;
@@ -54,10 +54,10 @@ final class Store
     /** @return array<int,array{id:string,data:stdClass}> */
     public static function loadCollection(string $c): array
     {
-        if (!Modules::isEnabled($c)) {
+        if (!Modules::isEnabled($c) || ($p = ShiftScope::physical($c)) === null) {
             return [];
         }
-        $rows = Db::all('SELECT doc_id, data FROM gd_documents WHERE tenant_id = ? AND collection = ?', [Tenant::id(), $c]);
+        $rows = Db::all('SELECT doc_id, data FROM gd_documents WHERE tenant_id = ? AND collection = ?', [Tenant::id(), $p]);
         $out = [];
         foreach ($rows as $r) {
             $out[] = ['id' => (string) $r['doc_id'], 'data' => self::decode((string) $r['data'])];
@@ -72,11 +72,21 @@ final class Store
         if (!$collections) {
             return [];
         }
-        $in = implode(',', array_fill(0, count($collections), '?'));
-        $rows = Db::all("SELECT collection, rev FROM gd_collection_rev WHERE tenant_id = ? AND collection IN ($in)", array_merge([Tenant::id()], $collections));
         $out = array_fill_keys($collections, 0);
+        $names = []; // nome nel database => nome chiesto dal client
+        foreach ($collections as $c) {
+            $p = ShiftScope::physical($c);
+            if ($p !== null) {
+                $names[$p] = $c;
+            }
+        }
+        if (!$names) {
+            return $out;
+        }
+        $in = implode(',', array_fill(0, count($names), '?'));
+        $rows = Db::all("SELECT collection, rev FROM gd_collection_rev WHERE tenant_id = ? AND collection IN ($in)", array_merge([Tenant::id()], array_map('strval', array_keys($names))));
         foreach ($rows as $r) {
-            $out[(string) $r['collection']] = (int) $r['rev'];
+            $out[$names[(string) $r['collection']]] = (int) $r['rev'];
         }
         return $out;
     }
@@ -422,6 +432,10 @@ final class Store
             foreach ($writes as $w) {
                 $c = (string) $w->c;
                 $id = (string) $w->id;
+                $p = ShiftScope::physical($c);
+                if ($p === null) {
+                    throw new ApiException(403, 'forbidden', 'Dati riservati al turno: accesso non consentito.');
+                }
                 $row = self::loadDoc($c, $id, true);
                 $existing = $row['data'] ?? null;
 
@@ -435,7 +449,7 @@ final class Store
 
                 if ($new === null) {
                     if ($row !== null) {
-                        Db::run('DELETE FROM gd_documents WHERE tenant_id = ? AND collection = ? AND doc_id = ?', [Tenant::id(), $c, $id]);
+                        Db::run('DELETE FROM gd_documents WHERE tenant_id = ? AND collection = ? AND doc_id = ?', [Tenant::id(), $p, $id]);
                     }
                 } else {
                     $json = json_encode($new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
@@ -449,16 +463,16 @@ final class Store
                     if ($row === null) {
                         Db::run(
                             'INSERT INTO gd_documents (tenant_id, collection, doc_id, data, version, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)',
-                            [Tenant::id(), $c, $id, $json, $now, $now]
+                            [Tenant::id(), $p, $id, $json, $now, $now]
                         );
                     } else {
                         Db::run(
                             'UPDATE gd_documents SET data = ?, version = version + 1, updated_at = ? WHERE tenant_id = ? AND collection = ? AND doc_id = ?',
-                            [$json, $now, Tenant::id(), $c, $id]
+                            [$json, $now, Tenant::id(), $p, $id]
                         );
                     }
                 }
-                $touched[$c] = true;
+                $touched[$p] = true;
             }
 
             // Ordine alfabetico: evita deadlock tra transazioni concorrenti.

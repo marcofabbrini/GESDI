@@ -17,6 +17,7 @@ import InteractiveModelViewer from './components/InteractiveModelViewer';
 import VehicleBookingView from './components/VehicleBookingView';
 import OperationalVehiclesView from './components/OperationalVehiclesView';
 import LaundryView from './components/LaundryView';
+import MensaView from './components/MensaView';
 import InterventionsView from './components/InterventionsView';
 import LoginScreen from './components/LoginScreen';
 import LotteryView from './components/LotteryView';
@@ -29,7 +30,7 @@ import { TombolaService } from './services/tombolaService';
 import { BarProvider, useBar } from './contexts/BarContext';
 import { LotteryProvider, useLottery } from './contexts/LotteryContext';
 
-type View = 'selection' | 'till' | 'reports' | 'admin' | 'tombola' | 'games' | 'calendar' | 'analotto' | 'dice' | 'attendance_view' | '3d_viewer' | 'vehicle_booking' | 'operational_vehicles' | 'laundry' | 'interventions' | 'lottery';
+type View = 'selection' | 'till' | 'reports' | 'admin' | 'tombola' | 'games' | 'calendar' | 'analotto' | 'dice' | 'attendance_view' | '3d_viewer' | 'vehicle_booking' | 'operational_vehicles' | 'laundry' | 'interventions' | 'lottery' | 'mensa';
 
 const AppContent: React.FC = () => {
     const [view, setView] = useState<View>('selection');
@@ -80,7 +81,7 @@ const AppContent: React.FC = () => {
     useEffect(() => {
         const needs: Partial<Record<View, Parameters<typeof moduleEnabled>[0]>> = {
             till: 'bar', reports: 'bar', attendance_view: 'bar', tombola: 'games', games: 'games', analotto: 'games', dice: 'games', lottery: 'games', '3d_viewer': 'games',
-            calendar: 'calendar', vehicle_booking: 'vehicle_booking', operational_vehicles: 'operational_vehicles', laundry: 'laundry', interventions: 'interventions',
+            calendar: 'calendar', vehicle_booking: 'vehicle_booking', operational_vehicles: 'operational_vehicles', laundry: 'laundry', interventions: 'interventions', mensa: 'mensa',
         };
         const m = needs[view];
         if (m && !moduleEnabled(m)) setView('selection');
@@ -194,6 +195,7 @@ const AppContent: React.FC = () => {
             />;
             case 'operational_vehicles': return <OperationalVehiclesView onGoBack={() => setView('selection')} />;
             case 'laundry': return <LaundryView onGoBack={() => setView('selection')} staff={staff} />;
+            case 'mensa': return <MensaView onGoBack={() => setView('selection')} onOpenAttendance={() => setView('attendance_view')} />;
             case 'interventions': return <InterventionsView onGoBack={() => setView('selection')} staff={staff} isSuperAdmin={isSuperAdmin} />;
             case 'admin': return <AdminView 
                 onGoBack={() => setView('selection')} orders={orders} tills={TILLS} tillColors={tillColors} products={products} staff={staff} cashMovements={cashMovements}
@@ -223,6 +225,7 @@ const AppContent: React.FC = () => {
                 onSelectAttendance={() => setView('attendance_view')} 
                 onSelectFleet={() => setView('vehicle_booking')}
                 onSelectLaundry={() => setView('laundry')}
+                onSelectMensa={() => setView('mensa')}
                 onSelectInterventions={() => setView('interventions')}
                 onSelectOperationalVehicles={() => setView('operational_vehicles')}
                 tillColors={tillColors} 

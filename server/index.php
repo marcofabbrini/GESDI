@@ -21,10 +21,14 @@ require __DIR__ . '/lib/Store.php';
 require __DIR__ . '/lib/Tenants.php';
 require __DIR__ . '/lib/Auth.php';
 require __DIR__ . '/lib/Gemini.php';
+require __DIR__ . '/lib/Mensa.php';
 
 /** Esegue l'azione richiesta e restituisce il payload da inviare. */
 function handle(string $action): array
 {
+    if (str_starts_with($action, 'mensa.')) {
+        return Mensa::handle(substr($action, 6), Http::body(), Auth::requireUser());
+    }
     switch ($action) {
         case 'auth.login': {
             $b = Http::body();

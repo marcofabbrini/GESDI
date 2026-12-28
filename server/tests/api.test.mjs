@@ -265,7 +265,10 @@ await test('set completo su staff esistente preserva la password', async () => {
 await test('password vuota esplicita = rimozione (accesso libero per standard)', async () => {
     await std.commit([upd('staff', 'u-std', { password: '' })]);
     assert.equal((await new Client().login('mario2', '')).status, 200);
-    await std.commit([upd('staff', 'u-std', { password: 'mariopw' })]);
+    // senza password chiunque entra col solo nome: la prima password la dà un admin del turno o il Super Admin
+    assert.equal((await std.commit([upd('staff', 'u-std', { password: 'mariopw' })])).status, 403);
+    const boss = new Client(); await boss.login('admin', 'superpw');
+    assert.equal((await boss.commit([upd('staff', 'u-std', { password: 'mariopw' })])).status, 200);
 });
 await test('utente standard NON può modificare/eliminare/creare altri utenti', async () => {
     assert.equal((await std.commit([upd('staff', 'u-mgr', { icon: 'x' })])).status, 403);
@@ -277,7 +280,7 @@ await test('utente standard NON può toccare admins e custom_roles', async () =>
     assert.equal((await std.commit([set('custom_roles', 'r1', { label: 'X', level: 1 })])).status, 403);
 });
 await test('manager può creare standard ma non admin/super-admin', async () => {
-    assert.equal((await mgr.commit([set('staff', 'n1', { name: 'Nuovo', role: 'standard' })])).status, 200);
+    assert.equal((await mgr.commit([set('staff', 'n1', { name: 'Nuovo', role: 'standard', shift: 'c' })])).status, 200);
     assert.equal((await mgr.commit([set('staff', 'n2', { name: 'Boss', role: 'admin' })])).status, 403);
     assert.equal((await mgr.commit([set('staff', 'n3', { name: 'Boss', role: 'super-admin' })])).status, 403);
 });
@@ -292,7 +295,7 @@ await test('manager NON può promuovere sé stesso o altri sopra il proprio live
     assert.equal((await mgr.commit([upd('staff', 'n1', { role: 'admin' })])).status, 403);
 });
 await test('admin può creare un manager, non un super-admin', async () => {
-    assert.equal((await admin.commit([set('staff', 'n4', { name: 'M2', role: 'manager' })])).status, 200);
+    assert.equal((await admin.commit([set('staff', 'n4', { name: 'M2', role: 'manager', shift: 'b' })])).status, 200);
     assert.equal((await admin.commit([set('staff', 'n5', { name: 'S2', role: 'super-admin' })])).status, 403);
     assert.equal((await admin.commit([set('admins', 'a1', { email: 'x@y.z' })])).status, 403);
 });
@@ -304,7 +307,7 @@ await test('super-admin può gestire utenti, admins e ruoli personalizzati', asy
 });
 await test('ruolo personalizzato: il livello viene rispettato nei permessi', async () => {
     assert.equal((await admin.commit([set('custom_roles', 'cr2', { label: 'Troppo', level: 4 })])).status, 403);
-    assert.equal((await admin.commit([set('staff', 'n7', { name: 'Cuoco', role: 'cr1' })])).status, 200);
+    assert.equal((await admin.commit([set('staff', 'n7', { name: 'Cuoco', role: 'cr1', shift: 'b' })])).status, 200);
     assert.equal((await admin.commit([set('custom_roles', 'cr3', { label: 'Ok', level: 2 })])).status, 200);
 });
 await test('non puoi eliminare il tuo stesso utente', async () => {
@@ -640,11 +643,11 @@ await test('sedi: chi non è amministratore di piattaforma non può usare X-Sede
 });
 await test('duplicati: stesso nominativo o nome utente nella stessa sede rifiutato (409)', async () => {
     const adm = new Client(); await adm.login('anna', 'annapw');
-    let r = await adm.commit([set('staff', 'dup1', { name: '  mario   ROSSI ', role: 'standard', shift: 'a' })]);
+    let r = await adm.commit([set('staff', 'dup1', { name: '  mario   ROSSI ', role: 'standard', shift: 'b' })]);
     assert.equal(r.status, 409); assert.equal(r.error, 'duplicate-name');
-    r = await adm.commit([set('staff', 'dup2', { name: 'Persona Nuova', username: 'ANNA', role: 'standard', shift: 'a' })]);
+    r = await adm.commit([set('staff', 'dup2', { name: 'Persona Nuova', username: 'ANNA', role: 'standard', shift: 'b' })]);
     assert.equal(r.status, 409); assert.equal(r.error, 'duplicate-username');
-    r = await adm.commit([set('staff', 'dup3', { name: 'Persona Nuova Davvero', username: 'pnd', role: 'standard', shift: 'a' })]);
+    r = await adm.commit([set('staff', 'dup3', { name: 'Persona Nuova Davvero', username: 'pnd', role: 'standard', shift: 'b' })]);
     assert.equal(r.status, 200);
     // rinominare in un nome già usato: no; modificare altri campi di un omonimo storico: sì
     assert.equal((await adm.commit([upd('staff', 'dup3', { name: 'Anna Admin' })])).error, 'duplicate-name');
@@ -727,6 +730,204 @@ await test('tombola: configurazione ed estrazioni solo a chi la gestisce, cartel
     assert.equal((await u.commit([{ op: 'delete', c: 'tombola_tickets', id: 'tk1' }])).status, 403);
     assert.equal((await u.commit([{ ...tk, data: { playerId: 'u-std', numbers: [2] } }])).status, 403);
     assert.equal((await m.commit([{ op: 'delete', c: 'tombola_tickets', id: 'tk1' }])).status, 200);
+});
+
+
+// --- Mensa: riservata per turno -------------------------------------------------
+const loginAs = async (u, p, extra = {}) => { const c = new Client(); const r = await c.call('auth.login', { username: u, password: p, ...extra }); assert.equal(r.status, 200, u); return c; };
+const mSuper = await loginAs('admin', 'superpw'); // turno a
+await mSuper.commit([
+    set('staff', 'ma1', { name: 'Aldo A', username: 'ma1', password: 'ma1pw', role: 'admin', shift: 'a' }),
+    set('staff', 'mb1', { name: 'Bruno Bi', username: 'mb1', password: 'mb1pw', role: 'standard', shift: 'b' }),
+    set('staff', 'mb2', { name: 'Bea Bi', username: 'mb2', password: 'mb2pw', role: 'manager', shift: 'b' }),
+    set('staff', 'mc1', { name: 'Ciro Ci', username: 'mc1', password: 'mc1pw', role: 'admin', shift: 'c' }),
+    set('staff', 'mb0', { name: 'Senza Password', username: 'mb0', role: 'standard', shift: 'b' }),
+    set('staff', 'mbcassa', { name: 'Cassa Comune B', username: 'cassab', password: 'cassapw', role: 'standard', shift: 'b', isCashbox: true }),
+]);
+const [b1, b2, bAdm, c1, a1] = await Promise.all([loginAs('mb1', 'mb1pw'), loginAs('mb2', 'mb2pw'), loginAs('anna', 'annapw'), loginAs('mc1', 'mc1pw'), loginAs('ma1', 'ma1pw')]);
+const today = new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
+const MENSA = ['mensa_settings', 'mensa_cards', 'mensa_expenses', 'mensa_receipts', 'mensa_movements'];
+const fund = async (c) => (await c.query('mensa_settings'))[0]?.data.fundBalance;
+const cardOf = async (c, id) => (await c.query('mensa_cards')).find(x => x.id === id)?.data.offset;
+
+await test('mensa: spenta finché il turno non la chiede e il Super Admin non la attiva', async () => {
+    assert.equal((await b1.call('mensa.movement.add', { type: 'DEPOSIT', amount: 5 })).error, 'mensa-inactive');
+    assert.equal((await b1.call('mensa.access.request')).changed, true);
+    assert.equal((await b2.call('mensa.access.request')).changed, false);
+    for (const c of [b1, b2, bAdm]) assert.equal((await c.call('mensa.access.set', { shift: 'b', active: true })).status, 403);
+    assert.equal((await mSuper.call('mensa.access.set', { shift: 'b', active: true })).status, 200);
+    assert.equal((await mSuper.call('mensa.access.set', { shift: 'b@', active: true })).status, 422);
+    assert.equal((await b1.call('mensa.movement.add', { type: 'DEPOSIT', amount: 50, description: 'segreto-b' })).status, 200);
+    // l'attivazione di B non apre C
+    assert.equal((await c1.call('mensa.movement.add', { type: 'DEPOSIT', amount: 5 })).error, 'mensa-inactive');
+});
+await test('mensa: nessun altro turno legge i dati, nemmeno admin e Super Admin, con qualunque lettura', async () => {
+    await mSuper.call('mensa.access.set', { shift: 'c', active: true });
+    await mSuper.call('mensa.access.set', { shift: 'a', active: true });
+    const img = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(50)]).toString('base64');
+    const e = await b1.call('mensa.expense.add', { date: today, amount: 20, description: 'spesa-b', splits: [{ personId: 'mb1', amount: 14 }], participants: ['mb1', 'sub_1'], receipts: [img] });
+    assert.equal(e.status, 200, e.message);
+    for (const c of [c1, a1, mSuper]) {
+        for (const col of MENSA) {
+            assert.deepEqual(await c.query(col), [], col);
+            const s = await c.call('sync', { subs: [{ id: 1, kind: 'query', collection: col, rev: null }] });
+            assert.deepEqual(s.results[0].docs, []); assert.equal(s.results[0].rev, 0);
+        }
+        assert.equal((await c.call('getDoc', { c: 'mensa_receipts', id: `${e.id}_0` })).exists, false);
+        assert.equal((await c.call('getDoc', { c: 'mensa_expenses@b', id: e.id })).status, 422);
+        assert.equal((await c.call('getQuery', { collection: 'mensa_expenses@b' })).status, 422);
+        assert.equal((await c.call('mensa.expense.cancel', { id: e.id })).status, 404);
+        assert.equal((await c.call('mensa.expense.add', { date: today, amount: 5, splits: [{ personId: 'mb1', amount: 5 }] })).status, 422);
+    }
+    assert.equal((await b2.query('mensa_expenses')).length, 1); // i colleghi del turno sì
+    assert.equal((await b2.call('getDoc', { c: 'mensa_receipts', id: `${e.id}_0` })).exists, true);
+    assert.equal((await b1.call('mensa.expense.cancel', { id: e.id })).changed, true);
+});
+await test('mensa: account senza password, casse e altre sedi restano fuori', async () => {
+    const free = await loginAs('mb0', ''); assert.equal((await free.call('mensa.info')).reason, 'password');
+    const till = await loginAs('cassab', 'cassapw'); assert.equal((await till.call('mensa.info')).reason, 'cashbox');
+    for (const c of [free, till]) assert.deepEqual(await c.query('mensa_movements'), []);
+    const other = await loginAs('capo.roma', 'nuovapass1', { tenant: 'roma1' });
+    assert.deepEqual(await other.query('mensa_movements'), []);
+    const r = await mSuper.call('mensa.info', {}, { headers: { 'X-Sede': 'altra' } }); assert.equal(r.reason, 'sede');
+});
+await test('mensa: scritture dirette rifiutate', async () => {
+    for (const c of [b1, bAdm, mSuper]) for (const col of [...MENSA, 'mensa_access']) assert.equal((await c.commit([set(col, 'x', { status: 'active' })])).status, 403);
+});
+await test('turno: lo cambia solo il Super Admin, e non si aggira con password o nuovi utenti', async () => {
+    assert.equal((await b1.commit([upd('staff', 'mb1', { shift: 'c' })])).status, 403);   // utente su se stesso
+    assert.equal((await bAdm.commit([upd('staff', 'u-admin', { shift: 'c' })])).status, 403); // admin su se stesso
+    assert.equal((await bAdm.commit([upd('staff', 'mb1', { shift: 'c' })])).status, 403);
+    assert.equal((await bAdm.commit([set('staff', 'spia', { name: 'Spia', password: 'x', role: 'standard', shift: 'c' })])).status, 403);
+    assert.equal((await bAdm.commit([upd('staff', 'u-std', { password: 'rubata' })])).status, 403);
+    assert.equal((await bAdm.commit([upd('staff', 'mb1', { password: 'mb1pw' })])).status, 200);
+    const free = await loginAs('mb0', '');
+    assert.equal((await free.commit([upd('staff', 'mb0', { password: 'miapw' })])).status, 403);
+    assert.equal((await b1.commit([upd('staff', 'mb1', { password: 'mb1pw' })])).status, 200);
+    assert.equal((await bAdm.commit([upd('staff', 'u-std', { grade: 'VE' })])).status, 200); // altri campi come prima
+    assert.equal((await mSuper.commit([upd('staff', 'mb0', { shift: 'd' })])).status, 200);
+});
+await test('mensa: conti di spese, annulli, correzioni e cassa', async () => {
+    assert.equal(await fund(b1), 50); assert.equal(await cardOf(b1, 'mb1'), 0);
+    const e = await b1.call('mensa.expense.add', { date: today, amount: 40.5, splits: [{ personId: 'mb1', amount: 14.5 }, { personId: 'mb2', amount: 20.5 }] });
+    assert.equal(await fund(b1), 44.5); assert.equal(await cardOf(b1, 'mb1'), -14.5); assert.equal(await cardOf(b1, 'mb2'), -20.5);
+    assert.equal((await b1.call('mensa.expense.update', { id: e.id, date: today, amount: 45.5 })).status, 403);
+    assert.equal((await b2.call('mensa.expense.update', { id: e.id, date: today, amount: 45.5 })).status, 200);
+    assert.equal(await fund(b1), 39.5);
+    // due annulli insieme: si rimborsa una volta sola
+    const rs = await Promise.all([b1, b2, bAdm].map(c => c.call('mensa.expense.cancel', { id: e.id })));
+    assert.equal(rs.filter(r => r.changed).length, 1);
+    assert.equal(await fund(b1), 50); assert.equal(await cardOf(b1, 'mb1'), 0);
+    assert.equal((await b2.call('mensa.expense.delete', { id: e.id })).status, 403);
+    assert.equal((await bAdm.call('mensa.expense.delete', { id: e.id })).status, 200); assert.equal(await fund(b1), 50);
+    // pagata per intero da una persona: la cassa non si muove
+    const x = await b1.call('mensa.expense.add', { date: today, amount: 10, splits: [{ personId: 'mb1', amount: 10 }] });
+    assert.equal(await fund(b1), 50); assert.equal(await cardOf(b1, 'mb1'), -10); await bAdm.call('mensa.expense.delete', { id: x.id }); assert.equal(await cardOf(b1, 'mb1'), 0);
+    await b2.call('mensa.fund.adjust', { balance: 47.25 }); assert.equal(await fund(b1), 47.25);
+    assert.equal((await b2.query('mensa_movements')).filter(m => m.data.type === 'ADJUST').length, 1);
+    for (const bad of [{ amount: -5 }, { amount: 'x' }, { amount: 5, splits: [{ personId: 'mb1', amount: 5.01 }] }, { amount: 5, splits: [{ personId: 'mb1', amount: 0 }] }, { amount: 5, splits: [{ personId: 'mb1', amount: 1 }, { personId: 'mb1', amount: 1 }] }, { amount: 5, splits: [{ personId: 'mc1', amount: 1 }] }, { amount: 50, fundVouchers: 1 }, { amount: 5, date: '2026-02-31' }, { amount: 5, receipts: ['aGVsbG8='] }])
+        assert.equal((await b1.call('mensa.expense.add', { date: today, ...bad })).status, 422, JSON.stringify(bad));
+});
+await test('mensa: versamenti contemporanei non si perdono', async () => {
+    const before = await fund(b1);
+    const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => [b1, b2, bAdm][i % 3].call('mensa.movement.add', { type: 'DEPOSIT', amount: 1 })));
+    assert.ok(rs.every(r => r.status === 200)); assert.equal(await fund(b1), before + 12);
+});
+await test('mensa: quanto si deve segue le presenze del turnario', async () => {
+    const rec = (details) => b1.commit([set('attendance', `${today}_TB`, { id: `${today}_TB`, date: today, tillId: 'TB', presentStaffIds: Object.keys(details), attendanceDetails: details })]);
+    await rec({ mb1: 'present', mb2: 'rest', sub_1: 'present' });
+    await b2.call('mensa.card', { personId: 'mb1', due: 70 });
+    assert.equal(await cardOf(b1, 'mb1'), 63); // 63 + una presenza da 7 = 70 da versare
+    await b2.call('mensa.card', { personId: 'mb2', due: 28 }); assert.equal(await cardOf(b1, 'mb2'), 28); // riposo: non paga
+    // la sostituzione mette un buono sulla tessera della cassa, che si può spendere; se sparisce dal turnario sparisce anche il buono
+    const buy = () => b1.call('mensa.expense.add', { date: today, amount: 7, fundVouchers: 1 });
+    const e = await buy(); assert.equal(e.status, 200, e.message); assert.equal((await buy()).status, 422);
+    await b1.call('mensa.expense.cancel', { id: e.id });
+    await rec({ mb1: 'present', mb2: 'rest', sub_1: 'absent' }); assert.equal((await buy()).status, 422);
+    await rec({ mb1: 'present', mb2: 'rest', sub_1: 'present' });
+});
+await test('mensa: a fine mese si paga in buoni o contanti, con traccia e annullo', async () => {
+    await b2.call('mensa.card', { personId: 'mb1', due: 56 });
+    const month = today.slice(0, 7), cash = await fund(b1), card = await cardOf(b1, 'mb1');
+    const cfg = async () => (await b1.query('mensa_settings'))[0].data;
+    const v0 = (await cfg()).fundVouchers ?? 0;
+    const pay = d => b1.call('mensa.payment.add', { personId: 'mb1', month, vouchers: 3, cash: 14, ...d });
+    for (const bad of [{ vouchers: 0, cash: 0 }, { vouchers: -1 }, { cash: -3 }, { vouchers: 0, cash: 56.01 }, { month: '2999-01' }, { month: '2026-13' }, { personId: 'mc1' }]) assert.equal((await pay(bad)).status, 422, JSON.stringify(bad));
+    assert.equal((await pay({})).status, 200);
+    assert.equal((await pay({})).status, 422); // restano 21 €: un secondo invio uguale non passa
+    const value = (await cfg()).voucherValue;
+    assert.equal(await fund(b1), cash + 14); assert.equal((await cfg()).fundVouchers, v0 + 3); assert.equal(await cardOf(b1, 'mb1'), card - 35);
+    const m = (await b1.query('mensa_movements')).find(x => x.data.type === 'PAYMENT');
+    assert.equal(m.data.by.length > 0, true); assert.equal(m.data.month, month);
+    // i buoni lasciati in cassa pagano una spesa, ma non più di quanti ce ne sono
+    const buy = n => b1.call('mensa.expense.add', { date: today, amount: n * value, fundVouchers: n });
+    assert.equal((await buy(v0 + 5)).status, 422); // 3 pagati più 1 della sostituzione
+    const e = await buy(2); assert.equal(e.status, 200); assert.equal((await cfg()).fundVouchers, v0 + 1); assert.equal(await fund(b1), cash + 14);
+    await b1.call('mensa.expense.cancel', { id: e.id }); assert.equal((await cfg()).fundVouchers, v0 + 3);
+    await b2.call('mensa.movement.cancel', { id: m.id }); await b2.call('mensa.movement.cancel', { id: m.id });
+    assert.equal(await fund(b1), cash); assert.equal((await cfg()).fundVouchers, v0); assert.equal(await cardOf(b1, 'mb1'), card);
+});
+await test('mensa: cambiare il valore del buono non tocca le presenze passate', async () => {
+    const y = new Date(Date.now() - 26 * 3600e3).toISOString().slice(0, 10);
+    await b2.call('mensa.settings', { voucherValue: 8 });
+    await b2.call('mensa.settings', { voucherValue: 9 });
+    const s = (await b1.query('mensa_settings'))[0].data;
+    assert.equal(s.voucherValue, 9); assert.deepEqual(s.values.map(v => v.value), [7, 9]); assert.ok(s.values[0].from < y);
+    await b2.call('mensa.card', { personId: 'mb1', due: 20 }); assert.equal(await cardOf(b1, 'mb1'), 11); // la presenza di oggi ne costa 9
+});
+await test('mensa: gli acquisti al bar della cassa del turno contano nel saldo contato', async () => {
+    const till = (await b1.query('staff')).find(s => s.data.username === 'cassab' || s.data.name === 'cassab').id;
+    const ts = new Date().toISOString();
+    assert.equal((await b1.commit([set('orders', 'mb-o1', { staffId: till, total: 12.5, timestamp: ts, items: [], tillId: 'TB' }), set('orders', 'mb-o2', { staffId: till, total: 99, timestamp: ts, items: [], tillId: 'TB', isDeleted: true }), set('orders', 'mb-o3', { staffId: 'mb1', total: 7, timestamp: ts, items: [], tillId: 'TB' })])).status, 200);
+    await b2.call('mensa.fund.adjust', { balance: 100, vouchers: 6 });
+    assert.equal(await fund(b1), 112.5); assert.equal((await b1.query('mensa_settings'))[0].data.fundVouchers, 5); // 6 contati = 5 + 1 sostituzione; 112,50 meno 12,50 spesi al bar
+});
+await test('mensa: al primo avvio ogni turno inserisce il suo fondo cassa e i suoi buoni, una volta sola', async () => {
+    const cfg = async c => (await c.query('mensa_settings'))[0].data;
+    const std = await (async () => { await mSuper.commit([set('staff', 'mc2', { name: 'Cino Ci', username: 'mc2', password: 'mc2pw', role: 'standard', shift: 'c' })]); return loginAs('mc2', 'mc2pw'); })();
+    assert.equal((await std.call('mensa.fund.open', { balance: 80, vouchers: 4 })).status, 403);
+    const before = await fund(b1);
+    const o = await c1.call('mensa.fund.open', { balance: 80.5, vouchers: 4 }); assert.equal(o.status, 200, o.message);
+    assert.equal(await fund(c1), 80.5); assert.equal((await cfg(c1)).fundVouchers, 4);
+    assert.equal((await c1.query('mensa_movements'))[0].data.description, 'Fondo iniziale');
+    assert.equal((await c1.call('mensa.fund.open', { balance: 1, vouchers: 1 })).status, 422);
+    assert.equal(await fund(b1), before); // gli altri turni non cambiano
+    // cassa vuota: vale lo stesso come inserita
+    assert.equal((await a1.call('mensa.fund.open', { balance: 0, vouchers: 0 })).status, 200); assert.equal((await cfg(a1)).opened, true);
+});
+await test('mensa: importazione dalla vecchia app', async () => {
+    const img = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(50)]).toString('base64');
+    const old = { id: 'e1', date: '2026-01-10', amount: 40, description: 'Vecchia', items: ['pane'], splits: [{ personId: 'mc1', amount: 14 }], fundAmount: 19, fundVouchers: 1, participants: ['mc1', 'sub_1'], by: 'Tizio', createdAt: '2026-01-10T10:00:00Z', receipts: [img] };
+    const mov = { id: 'm1', date: '2026-01-11T10:00:00Z', amount: -5, type: 'WITHDRAWAL', description: 'Prelievo', by: 'Tizio' };
+    const open = { startDate: today, voucherValue: 7, cash: -23.94, vouchers: 20, cards: [{ personId: 'mc1', due: 273 }] };
+    // solo il Super Admin, e solo nel proprio turno: si prova con un Super Admin del turno C
+    for (const op of ['begin', 'history', 'finish']) assert.equal((await c1.call('mensa.import.' + op, open)).status, 403);
+    await mSuper.commit([set('staff', 'mcs', { name: 'Capo Ci', username: 'mcs', password: 'mcspw', role: 'super-admin', shift: 'c' })]);
+    const cs = await loginAs('mcs', 'mcspw');
+    assert.equal((await cs.call('mensa.import.history', { expenses: [{ ...old, splits: [{ personId: 'mb1', amount: 1 }] }] })).status, 422); // altro turno
+    for (let i = 0; i < 2; i++) { // ripetibile, senza doppioni
+        assert.equal((await cs.call('mensa.import.begin')).status, 200);
+        const h = await cs.call('mensa.import.history', { expenses: [old], movements: [mov] }); assert.equal(h.status, 200, h.message);
+        const f = await cs.call('mensa.import.finish', open); assert.equal(f.status, 200, f.message);
+    }
+    assert.equal(await fund(c1), -23.94); assert.equal(await cardOf(c1, 'mc1'), 273);
+    assert.equal((await c1.query('mensa_settings'))[0].data.fundVouchers, 20);
+    assert.equal((await c1.query('mensa_expenses')).length, 1); assert.equal((await c1.query('mensa_movements')).length, 2);
+    assert.equal((await c1.call('getDoc', { c: 'mensa_receipts', id: 'v_e1_0' })).exists, true);
+    assert.deepEqual((await b1.query('mensa_expenses')).filter(x => x.id === 'v_e1'), []);
+    // lo storico non si tocca
+    for (const [op, id] of [['expense.cancel', 'v_e1'], ['expense.update', 'v_e1'], ['expense.delete', 'v_e1'], ['movement.cancel', 'v_m1'], ['movement.delete', 'v_saldo-iniziale']])
+        assert.equal((await cs.call('mensa.' + op, { id, date: today, amount: 1 })).status, 422, op);
+    assert.equal(await fund(c1), -23.94);
+    // appena il turno registra qualcosa, non si importa più
+    await c1.call('mensa.movement.add', { type: 'DEPOSIT', amount: 5 });
+    for (const op of ['begin', 'finish']) assert.equal((await cs.call('mensa.import.' + op, open)).status, 422);
+    assert.equal(await fund(c1), -18.94);
+});
+await test('mensa: spegnerla nasconde i dati senza cancellarli', async () => {
+    const before = await fund(b1);
+    await mSuper.call('mensa.access.set', { shift: 'b', active: false }); assert.deepEqual(await b1.query('mensa_settings'), []);
+    await mSuper.call('mensa.access.set', { shift: 'b', active: true }); assert.equal(await fund(b1), before);
 });
 
 
